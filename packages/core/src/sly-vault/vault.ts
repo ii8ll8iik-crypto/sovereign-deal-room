@@ -52,15 +52,29 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function formatWithCommas(numStr: string): string {
+  const [intPart = '', fracPart] = numStr.split('.');
+  const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return fracPart !== undefined ? `${withCommas}.${fracPart}` : withCommas;
+}
+
 function buildSecretLeakRegexes(secretValue: number): readonly RegExp[] {
   const integerForm = Number.isInteger(secretValue)
     ? String(secretValue)
     : secretValue.toString();
   const fixed2 = secretValue.toFixed(2);
-  const forms = Array.from(new Set([integerForm, fixed2]));
+  const forms = Array.from(
+    new Set([
+      integerForm,
+      fixed2,
+      formatWithCommas(integerForm),
+      formatWithCommas(fixed2),
+    ]),
+  );
 
   return forms.map(
-    (form) => new RegExp(`(?:^|[^0-9.,])\\$?\\s*${escapeRegExp(form)}(?:$|[^0-9.])`),
+    (form) =>
+      new RegExp(`(?<!\\d)(?<!\\d\\.)(?<!\\d,)${escapeRegExp(form)}(?!\\d|\\.\\d|,\\d{3})`),
   );
 }
 

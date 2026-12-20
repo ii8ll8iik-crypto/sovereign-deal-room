@@ -6,3 +6,5 @@ export * from './manifest/index.js';
 export * from './pinning/index.js';
 export * from './broker/index.js';
 export * from './sandbox/index.js';
+export * from './arbiter/index.js';
+export * from './inspector/index.js';
