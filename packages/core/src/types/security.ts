@@ -158,15 +158,38 @@ export interface PublicKeyJwkEC {
   readonly key_ops?: readonly string[];
 }
 
+export type ReceiptSignatureAlg =
+  | 'ECDSA-P256-SHA256'
+  | 'ML-DSA-65'
+  | 'SLH-DSA-SHA2-128s';
+
+export type ReceiptVerificationPolicy = 'ecdsa-p256' | 'hybrid-pqc';
+
+export interface ReceiptPublicKeyEntry {
+  readonly key_id: string;
+  readonly alg: ReceiptSignatureAlg;
+  readonly format: 'jwk' | 'raw-base64';
+  readonly public_key: PublicKeyJwkEC | string;
+}
+
+export interface ReceiptEnvelopeSignature {
+  readonly alg: ReceiptSignatureAlg;
+  readonly key_id: string;
+  readonly value: Base64Signature;
+}
+
 export interface DealReceipt {
-  readonly receipt_version: '1.0';
+  readonly receipt_version: '2.0';
   readonly session_id: SessionId;
-  readonly public_key_jwk: PublicKeyJwkEC;
+  /** Key ID in keys[] used for lightweight per-event ECDSA P-256 signatures. */
+  readonly event_key_id: string;
+  /** Public keys referenced by event_key_id and envelope signatures[] (hashed into envelope_hash). */
+  readonly keys: readonly ReceiptPublicKeyEntry[];
   readonly mandate_hash: Sha256Hex;
   readonly sly_data_disclosed: boolean;
   readonly events: readonly SignedAuditEvent[];
   readonly final_state: CommitState | 'ABORTED' | 'INTEGRITY_VIOLATION';
   readonly winner_origin: PinnedOrigin | null;
-  /** ECDSA P-256 signature sealing top-level envelope metadata + chain head_hash. */
-  readonly receipt_signature: Base64Signature;
+  /** Crypto-agile multi-signature array sealing metadata, keys[], event_key_id, and head_hash. */
+  readonly signatures: readonly ReceiptEnvelopeSignature[];
 }
