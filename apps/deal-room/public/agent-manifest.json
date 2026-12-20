@@ -100,6 +100,7 @@
   "actions": {
     "version": 1,
     "bridge": "./action-bridge.html",
+    "module": "./actions.js",
     "agentTools": [
       "get_deal_room_state",
       "commit_binding_order"

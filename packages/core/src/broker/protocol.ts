@@ -14,6 +14,33 @@ export type BrokerErrorCode =
   | 'NETWORK_ERROR'
   | 'TIMEOUT';
 
+export interface BrokerToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Readonly<Record<string, unknown>>;
+}
+
+export interface BrokerToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly argumentsJson: string;
+}
+
+export interface BrokerToolResultMessage {
+  readonly toolCallId: string;
+  readonly name: string;
+  readonly content: string;
+}
+
+export interface GroundedBrokerInvokeRequest extends BrokerInvokeRequest {
+  readonly tools?: readonly BrokerToolDefinition[];
+  readonly toolResults?: readonly BrokerToolResultMessage[];
+}
+
+export interface GroundedBrokerInvokeResponse extends BrokerInvokeResponse {
+  readonly toolCalls?: readonly BrokerToolCall[];
+}
+
 export type BrokerCommandMessage =
   | {
       readonly kind: 'INIT';
@@ -25,7 +52,7 @@ export type BrokerCommandMessage =
     }
   | {
       readonly kind: 'INVOKE';
-      readonly request: BrokerInvokeRequest;
+      readonly request: GroundedBrokerInvokeRequest;
     }
   | {
       readonly kind: 'GET_STATUS';
@@ -46,7 +73,7 @@ export type BrokerReplyMessage =
   | {
       readonly kind: 'INVOKE_RESULT';
       readonly ok: true;
-      readonly response: BrokerInvokeResponse;
+      readonly response: GroundedBrokerInvokeResponse;
     }
   | {
       readonly kind: 'INVOKE_RESULT';
@@ -71,6 +98,6 @@ export type BrokerReplyMessage =
 export interface InferenceTransport {
   readonly mode: InferenceMode;
   readonly pinnedOrigin: PinnedOrigin | 'local://deterministic-mock';
-  invoke(request: BrokerInvokeRequest): Promise<BrokerInvokeResponse>;
+  invoke(request: GroundedBrokerInvokeRequest): Promise<GroundedBrokerInvokeResponse>;
   destroy(): Promise<void>;
 }

@@ -6,13 +6,17 @@ import {
   SealedBidArbiter,
   SignedAuditLedger,
   SlyDataVault,
-  createBrowserWorkerDriver,
+  createBrowserNullOriginIframeDriver,
+  replayDealReceiptForensics,
   executeCodedToolInSandbox,
   inspectPeerUrl,
   pinPeerNetwork,
   verifyDealReceipt,
   verifyPinnedPeer,
-  type BrokerInvokeResponse,
+  type AdversaryKnowledgeBound,
+  type BrokerToolDefinition,
+  type ForensicReplayReport,
+  type GroundedBrokerInvokeResponse,
   type BuyerMandateTerms,
   type CommitRecord,
   type DealReceipt,
@@ -64,7 +68,10 @@ export interface DealSessionSnapshot {
   readonly evaluations: readonly OfferEvaluationRecord[];
   readonly winner: OfferEvaluationRecord | null;
   readonly lastSanitizedContext: SanitizedContext | null;
-  readonly lastModelResponse: BrokerInvokeResponse | null;
+  readonly lastModelResponse: GroundedBrokerInvokeResponse | null;
+  readonly groundedToolsInvoked: readonly string[];
+  readonly adversaryKnowledgeBounds: readonly AdversaryKnowledgeBound[];
+  readonly forensicReplay: ForensicReplayReport | null;
   readonly sandboxResults: readonly SandboxAuditEntry[];
   readonly commitRecord: CommitRecord | null;
   readonly events: readonly SignedAuditEvent[];
@@ -169,7 +176,9 @@ export class DealRoomController {
   #pinnedPeers: Partial<Record<PeerEndpointConfig['id'], PinnedPeerArtifact>> = {};
   #pinChecks: Partial<Record<PeerEndpointConfig['id'], PinVerificationResult>> = {};
   #lastSanitizedContext: SanitizedContext | null = null;
-  #lastModelResponse: BrokerInvokeResponse | null = null;
+  #lastModelResponse: GroundedBrokerInvokeResponse | null = null;
+  #groundedToolsInvoked: string[] = [];
+  #forensicReplay: ForensicReplayReport | null = null;
   #sandboxResults: SandboxAuditEntry[] = [];
   #commitFsm: CommitStateMachine | null = null;
   #receipt: DealReceipt | null = null;
@@ -261,6 +270,9 @@ export class DealRoomController {
       winner: this.#arbiter.selectWinningOffer(),
       lastSanitizedContext: this.#lastSanitizedContext,
       lastModelResponse: this.#lastModelResponse,
+      groundedToolsInvoked: [...this.#groundedToolsInvoked],
+      adversaryKnowledgeBounds: this.#vault.getAllAdversaryKnowledgeBounds(),
+      forensicReplay: this.#forensicReplay,
       sandboxResults: [...this.#sandboxResults],
       commitRecord: this.#commitFsm ? this.#commitFsm.getRecord() : null,
       events: this.#ledger.getEvents(),
@@ -311,7 +323,7 @@ export class DealRoomController {
           origin: pinned.origin,
         },
         ledger: this.#ledger,
-        driver: createBrowserWorkerDriver(),
+        driver: createBrowserNullOriginIframeDriver(),
         requireSri: true,
       });
       this.#sandboxResults.push({ peerId, toolName: ct.name, result: sandboxRes });
@@ -342,13 +354,80 @@ export class DealRoomController {
     });
     this.#lastSanitizedContext = ctx;
 
-    this.#lastModelResponse = await this.#transport.invoke({
-      requestId: `deal-round-${Date.now()}`,
+    const siteTools: readonly BrokerToolDefinition[] = [
+      {
+        name: 'website_get_deal_room_state',
+        description: 'Reads non-secret mandate terms, pinned SHA-256 origins, and 1-bit offer evaluations.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+      {
+        name: 'website_commit_binding_order',
+        description: 'Proposes an irreversible purchase order requiring mandatory user confirmation.',
+        parameters: {
+          type: 'object',
+          properties: { offerId: { type: 'string' } },
+          required: ['offerId'],
+        },
+      },
+    ];
+
+    let response = await this.#transport.invoke({
+      requestId: `deal-round-${Date.now()}-step1`,
       model: modelName,
       sanitizedContext: ctx,
+      tools: siteTools,
       temperature: 0.1,
       maxTokens: 320,
     });
+
+    if (response.toolCalls && response.toolCalls.length > 0) {
+      const toolResults = [];
+      for (const tc of response.toolCalls) {
+        if (tc.name === 'website_get_deal_room_state') {
+          this.#groundedToolsInvoked.push(tc.name);
+          toolResults.push({
+            toolCallId: tc.id,
+            name: tc.name,
+            content: JSON.stringify({
+              mandate: this.#mandateTerms,
+              evaluations: evals.map((e) => ({
+                offerId: e.offer.offerId,
+                peerOrigin: e.offer.peerOrigin,
+                price: e.offer.price,
+                deliveryDays: e.offer.deliveryDays,
+                decisionBit: e.decisionBit,
+                eligible: e.eligible,
+                rejectionReasons: e.rejectionReasons,
+              })),
+            }),
+          });
+        } else if (tc.name === 'website_commit_binding_order') {
+          // Irreversible action NEVER auto-executes; deferred to mandatory user confirmation modal
+          toolResults.push({
+            toolCallId: tc.id,
+            name: tc.name,
+            content: JSON.stringify({
+              status: 'PENDING_USER_CONFIRMATION',
+              note: 'Irreversible site action requires explicit user confirmation in the Deal Room modal.',
+            }),
+          });
+        }
+      }
+
+      if (toolResults.length > 0) {
+        response = await this.#transport.invoke({
+          requestId: `deal-round-${Date.now()}-step2`,
+          model: modelName,
+          sanitizedContext: ctx,
+          tools: siteTools,
+          toolResults,
+          temperature: 0.1,
+          maxTokens: 320,
+        });
+      }
+    }
+
+    this.#lastModelResponse = response;
 
     if (this.#arbiter.selectWinningOffer() && !this.#commitFsm) {
       this.#commitFsm = this.#arbiter.createCommitStateMachine();
@@ -459,5 +538,6 @@ export class DealRoomController {
       winnerOrigin: winner ? winner.offer.peerOrigin : null,
     });
     this.#receiptVerification = await verifyDealReceipt(this.#receipt);
+    this.#forensicReplay = replayDealReceiptForensics(this.#receipt);
   }
 }

@@ -132,6 +132,179 @@ ${scriptSource}
  * Generates an optional Null-Origin <iframe sandbox="allow-scripts"> srcdoc payload.
  * Uses exact SHA-384 script hash in CSP (no 'unsafe-inline', no 'allow-same-origin').
  */
+/**
+ * Builds an isolated script designed to run inside <iframe sandbox="allow-scripts">
+ * (NO allow-same-origin, opaque null origin, strict meta CSP connect-src 'none').
+ */
+export function buildHardenedIframeScript(scriptSource: string): string {
+  return `"use strict";
+(function () {
+  var __parentPost = window.parent && typeof window.parent.postMessage === "function"
+    ? window.parent.postMessage.bind(window.parent)
+    : function () {};
+
+  function __blocked(name) {
+    return function () {
+      throw new Error("Sandbox CSP Violation: " + name + " is disabled inside Null-Origin sandbox.");
+    };
+  }
+
+  var __executeUserTool = function (
+    module,
+    exports,
+    input,
+    fetch,
+    XMLHttpRequest,
+    WebSocket,
+    EventSource,
+    importScripts,
+    indexedDB,
+    caches,
+    navigator,
+    location,
+    postMessage,
+    parent,
+    top,
+    window,
+    document,
+    globalThis,
+    self
+  ) {
+${scriptSource}
+  };
+
+  window.addEventListener("message", function (event) {
+    var msg = event && event.data ? event.data : {};
+    if (!msg || msg.__sdrSandboxRun !== true) return;
+    var runId = msg.runId;
+    var input = msg.input && typeof msg.input === "object" ? msg.input : {};
+    var moduleObj = { exports: {} };
+    try {
+      var returned = __executeUserTool(
+        moduleObj,
+        moduleObj.exports,
+        input,
+        __blocked("fetch"),
+        __blocked("XMLHttpRequest"),
+        __blocked("WebSocket"),
+        __blocked("EventSource"),
+        __blocked("importScripts"),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        __blocked("postMessage"),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined
+      );
+      var candidate =
+        typeof moduleObj.exports === "function"
+          ? moduleObj.exports(input)
+          : moduleObj.exports && typeof moduleObj.exports.run === "function"
+            ? moduleObj.exports.run(input)
+            : returned;
+      Promise.resolve(candidate).then(
+        function (output) {
+          __parentPost({ __sdrSandboxReply: true, runId: runId, reply: { ok: true, output: output } }, "*");
+        },
+        function (err) {
+          var message = err && err.message ? String(err.message) : String(err);
+          __parentPost({
+            __sdrSandboxReply: true,
+            runId: runId,
+            reply: {
+              ok: false,
+              errorCode: message.indexOf("Sandbox CSP Violation") !== -1 ? "CSP_VIOLATION" : "RUNTIME_ERROR",
+              message: message
+            }
+          }, "*");
+        }
+      );
+    } catch (err) {
+      var message = err && err.message ? String(err.message) : String(err);
+      __parentPost({
+        __sdrSandboxReply: true,
+        runId: runId,
+        reply: {
+          ok: false,
+          errorCode: message.indexOf("Sandbox CSP Violation") !== -1 ? "CSP_VIOLATION" : "RUNTIME_ERROR",
+          message: message
+        }
+      }, "*");
+    }
+  });
+
+  __parentPost({ __sdrSandboxReady: true }, "*");
+})();`;
+}
+
+/**
+ * Genuine browser Null-Origin <iframe sandbox="allow-scripts"> driver.
+ * Enforces opaque null origin + strict meta CSP (connect-src 'none') at the browser engine level.
+ */
+export function createBrowserNullOriginIframeDriver(): SandboxWorkerDriver & { readonly __isNullOriginIframe: true } {
+  return {
+    __isNullOriginIframe: true,
+    async execute({ workerSource, input, timeoutMs }) {
+      const iframeDoc = await buildNullOriginIframeDocument(workerSource);
+      return new Promise<SandboxWorkerRawReply>((resolve) => {
+        const runId = `sdr-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('sandbox', iframeDoc.sandboxAttribute);
+        iframe.style.display = 'none';
+        iframe.setAttribute('aria-hidden', 'true');
+        let settled = false;
+        let dispatched = false;
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        };
+
+        const finish = (reply: SandboxWorkerRawReply) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(reply);
+        };
+
+        const onMessage = (ev: MessageEvent<unknown>) => {
+          if (ev.source !== iframe.contentWindow) return;
+          const data = ev.data as
+            | { __sdrSandboxReady?: boolean; __sdrSandboxReply?: boolean; runId?: string; reply?: SandboxWorkerRawReply }
+            | null;
+          if (!data || typeof data !== 'object') return;
+          if (data.__sdrSandboxReady && !dispatched) {
+            dispatched = true;
+            iframe.contentWindow?.postMessage({ __sdrSandboxRun: true, runId, input }, '*');
+            return;
+          }
+          if (data.__sdrSandboxReply && data.runId === runId && data.reply) {
+            finish(data.reply);
+          }
+        };
+
+        const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+          finish({
+            ok: false,
+            errorCode: 'RUNTIME_ERROR',
+            message: `__SANDBOX_TIMEOUT__:${timeoutMs}`,
+          });
+        }, timeoutMs);
+
+        window.addEventListener('message', onMessage);
+        iframe.srcdoc = iframeDoc.srcdoc;
+        document.body.appendChild(iframe);
+      });
+    },
+  };
+}
+
 export async function buildNullOriginIframeDocument(
   scriptSource: string,
 ): Promise<{
@@ -142,7 +315,7 @@ export async function buildNullOriginIframeDocument(
   if (/<\/\s*script/i.test(scriptSource)) {
     throw new Error('Rejected script containing closing </script tag breakout attempt.');
   }
-  const inlineBody = buildHardenedWorkerSource(scriptSource);
+  const inlineBody = buildHardenedIframeScript(scriptSource);
   const inlineSri = await sha384Sri(inlineBody);
   const csp = `default-src 'none'; script-src '${inlineSri}'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'`;
   const srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"></head><body><script>${inlineBody}</script></body></html>`;
@@ -237,8 +410,11 @@ export async function executeCodedToolInSandbox(params: {
     };
   }
 
-  const workerSource = buildHardenedWorkerSource(request.scriptSource);
   const driver = params.driver ?? createBrowserWorkerDriver();
+  const isIframeDriver = Boolean((driver as { __isNullOriginIframe?: boolean }).__isNullOriginIframe);
+  const workerSource = isIframeDriver
+    ? request.scriptSource
+    : buildHardenedWorkerSource(request.scriptSource);
   const startMs = Date.now();
 
   let timer: ReturnType<typeof setTimeout> | undefined;

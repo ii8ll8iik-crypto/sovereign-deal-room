@@ -1,7 +1,5 @@
 import {
   parsePinnedOrigin,
-  type BrokerInvokeRequest,
-  type BrokerInvokeResponse,
   type InferenceMode,
   type PinnedOrigin,
   type SanitizedContext,
@@ -16,6 +14,9 @@ import type {
   BrokerCommandMessage,
   BrokerErrorCode,
   BrokerReplyMessage,
+  BrokerToolCall,
+  GroundedBrokerInvokeRequest,
+  GroundedBrokerInvokeResponse,
   InferenceTransport,
 } from './protocol.js';
 
@@ -100,6 +101,31 @@ function isRuntimeSanitizedContext(value: unknown): value is SanitizedContext {
     typeof candidate.systemInstruction === 'string' &&
     typeof candidate.userContent === 'string'
   );
+}
+
+function extractChatCompletionToolCalls(body: unknown): readonly BrokerToolCall[] {
+  if (!body || typeof body !== 'object') return [];
+  const choices = (body as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return [];
+  const first = choices[0] as { message?: { tool_calls?: unknown } } | undefined;
+  const rawCalls = first?.message?.tool_calls;
+  if (!Array.isArray(rawCalls)) return [];
+  const parsed: BrokerToolCall[] = [];
+  for (const item of rawCalls) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    if (typeof rec.function?.name === 'string') {
+      parsed.push({
+        id: typeof rec.id === 'string' ? rec.id : `call_${parsed.length + 1}`,
+        name: rec.function.name,
+        argumentsJson:
+          typeof rec.function.arguments === 'string'
+            ? rec.function.arguments
+            : JSON.stringify(rec.function.arguments ?? {}),
+      });
+    }
+  }
+  return parsed;
 }
 
 function extractChatCompletionText(body: unknown): string {
@@ -211,7 +237,7 @@ export class CapabilityBrokerCore {
     return this.#handleInvoke(message.request);
   }
 
-  async #handleInvoke(request: BrokerInvokeRequest): Promise<BrokerReplyMessage> {
+  async #handleInvoke(request: GroundedBrokerInvokeRequest): Promise<BrokerReplyMessage> {
     const reqRecord = request as unknown as Record<string, unknown>;
     const requestId =
       typeof reqRecord.requestId === 'string' && reqRecord.requestId.length > 0
@@ -278,7 +304,25 @@ export class CapabilityBrokerCore {
           messages: [
             { role: 'system', content: ctx.systemInstruction },
             { role: 'user', content: ctx.userContent },
+            ...(request.toolResults ?? []).map((tr) => ({
+              role: 'tool',
+              tool_call_id: tr.toolCallId,
+              name: tr.name,
+              content: tr.content,
+            })),
           ],
+          ...(request.tools && request.tools.length > 0
+            ? {
+                tools: request.tools.map((t) => ({
+                  type: 'function',
+                  function: {
+                    name: t.name,
+                    description: t.description,
+                    parameters: t.parameters,
+                  },
+                })),
+              }
+            : {}),
           ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
           ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
         }),
@@ -311,15 +355,23 @@ export class CapabilityBrokerCore {
 
       const routeHint = response.headers.get(NSDEPLOY_LLM_ROUTE_HEADER);
       const json: unknown = await response.json();
-      const content = scrubSecretText(extractChatCompletionText(json), this.#apiKey);
+      const toolCalls = extractChatCompletionToolCalls(json);
+      let rawText = '';
+      try {
+        rawText = extractChatCompletionText(json);
+      } catch (err) {
+        if (toolCalls.length === 0) throw err;
+      }
+      const content = scrubSecretText(rawText, this.#apiKey);
       const latencyMs = Math.max(0, Date.now() - startMs);
 
-      const result: BrokerInvokeResponse = {
+      const result: GroundedBrokerInvokeResponse = {
         requestId,
         content,
         modelUsed: routeHint ? `${model} (${routeHint})` : model,
         mode: this.#mode,
         latencyMs,
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
 
       return { kind: 'INVOKE_RESULT', ok: true, response: result };
@@ -381,7 +433,7 @@ export class AuditedBrokerTransport implements InferenceTransport {
     this.#ledger = params.ledger;
   }
 
-  public async invoke(request: BrokerInvokeRequest): Promise<BrokerInvokeResponse> {
+  public async invoke(request: GroundedBrokerInvokeRequest): Promise<GroundedBrokerInvokeResponse> {
     const reply = await this.#dispatch({ kind: 'INVOKE', request });
     if (reply.kind !== 'INVOKE_RESULT') {
       throw new BrokerSecurityError('NETWORK_ERROR', `Unexpected broker reply "${reply.kind}".`);
@@ -442,7 +494,7 @@ export class InstantLiveTransport implements InferenceTransport {
     this.#ledger = params.ledger;
   }
 
-  public async invoke(request: BrokerInvokeRequest): Promise<BrokerInvokeResponse> {
+  public async invoke(request: GroundedBrokerInvokeRequest): Promise<GroundedBrokerInvokeResponse> {
     if (!isRuntimeSanitizedContext(request.sanitizedContext)) {
       await this.#ledger.append({
         type: 'INTEGRITY_VIOLATION',
@@ -459,15 +511,32 @@ export class InstantLiveTransport implements InferenceTransport {
     }
 
     const startMs = Date.now();
+    const calledNames = new Set((request.toolResults ?? []).map((tr) => tr.name));
+    const readTool = (request.tools ?? []).find(
+      (t) => t.name === 'website_get_deal_room_state' && !calledNames.has(t.name),
+    );
+    const toolCalls: readonly BrokerToolCall[] | undefined = readTool
+      ? [
+          {
+            id: `call_${readTool.name}`,
+            name: readTool.name,
+            argumentsJson: '{}',
+          },
+        ]
+      : undefined;
+
     const hasUntrusted = request.sanitizedContext.userContent.includes('<untrusted_peer_data');
     const handlesLabel = request.sanitizedContext.handles.join(', ');
 
-    const content = JSON.stringify({
-      router: 'instant_live_deterministic',
-      observed_handles: request.sanitizedContext.handles,
-      untrusted_peer_boundary_present: hasUntrusted,
-      summary: `Evaluated sanitized context using opaque handle(s) [${handlesLabel}] with zero raw sly_data in token space.`,
-    });
+    const content = toolCalls
+      ? ''
+      : JSON.stringify({
+          router: 'instant_live_deterministic',
+          observed_handles: request.sanitizedContext.handles,
+          grounded_tools_called: Array.from(calledNames),
+          untrusted_peer_boundary_present: hasUntrusted,
+          summary: `Evaluated sanitized context using opaque handle(s) [${handlesLabel}] with zero raw sly_data in token space.`,
+        });
 
     const latencyMs = Math.max(0, Date.now() - startMs);
     await this.#ledger.append({
@@ -488,6 +557,7 @@ export class InstantLiveTransport implements InferenceTransport {
       modelUsed: 'deterministic-local-arbiter-v1',
       mode: this.mode,
       latencyMs,
+      ...(toolCalls ? { toolCalls } : {}),
     };
   }
 

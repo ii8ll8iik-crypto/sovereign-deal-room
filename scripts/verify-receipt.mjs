@@ -404,9 +404,79 @@ async function verifyReceiptObject(receipt, policy) {
   };
 }
 
+
+const LEGAL_FSM_EDGES = {
+  PROPOSED: ['USER_REVIEWED', 'FAILED_SAFE'],
+  USER_REVIEWED: ['DISPATCHING', 'FAILED_SAFE'],
+  DISPATCHING: ['VERIFIED_COMMITTED', 'FAILED_SAFE', 'UNKNOWN_OUTCOME'],
+  UNKNOWN_OUTCOME: ['VERIFIED_COMMITTED', 'FAILED_SAFE'],
+  VERIFIED_COMMITTED: [],
+  FAILED_SAFE: [],
+};
+
+function replayForensics(receipt) {
+  const violations = [];
+  const activePins = new Map();
+  const withinMandateOrigins = new Set();
+  let currentState = null;
+  let sawUnknown = false;
+
+  if (receipt.sly_data_disclosed) {
+    violations.push('Receipt marks sly_data_disclosed = true.');
+  }
+
+  for (const ev of receipt.events) {
+    const p = ev.payload || {};
+    if (ev.type === 'PEER_PINNED' && ev.origin) {
+      activePins.set(ev.origin, {
+        m: p.manifest_sha256 || '',
+        n: p.network_sha256 || '',
+        poisoned: false,
+      });
+    } else if (ev.type === 'TOCTOU_VIOLATION' && ev.origin) {
+      const pin = activePins.get(ev.origin);
+      if (pin) pin.poisoned = true;
+    } else if (ev.type === 'OFFER_RECEIVED' && ev.origin && p.pinned_manifest_sha256 && p.pinned_network_sha256) {
+      const pin = activePins.get(ev.origin);
+      if (!pin || pin.poisoned || pin.m !== p.pinned_manifest_sha256 || pin.n !== p.pinned_network_sha256) {
+        violations.push(`seq=${ev.seq}: Offer from ${ev.origin} failed active pin / TOCTOU continuity.`);
+      }
+    } else if (ev.type === 'SLY_DATA_EVALUATED' && ev.origin && p.decision_bit === 'WITHIN_MANDATE') {
+      withinMandateOrigins.add(ev.origin);
+    } else if (ev.type === 'COMMIT_STATE_CHANGED') {
+      const from = p.from;
+      const to = p.to;
+      if (!from || !to) {
+        violations.push(`seq=${ev.seq}: COMMIT_STATE_CHANGED missing from/to.`);
+      } else {
+        if (currentState === null && from !== 'PROPOSED') {
+          violations.push(`seq=${ev.seq}: FSM started in ${from} instead of PROPOSED.`);
+        } else if (currentState !== null && from !== currentState) {
+          violations.push(`seq=${ev.seq}: FSM continuity broken (${currentState} vs ${from}).`);
+        }
+        if (!(LEGAL_FSM_EDGES[from] || []).includes(to) || (sawUnknown && to === 'DISPATCHING')) {
+          violations.push(`seq=${ev.seq}: Illegal FSM edge ${from} -> ${to}.`);
+        }
+        if (to === 'UNKNOWN_OUTCOME') sawUnknown = true;
+        currentState = to;
+      }
+    }
+  }
+
+  if (currentState !== null && receipt.final_state !== currentState) {
+    violations.push(`final_state ${receipt.final_state} disagrees with replayed FSM state ${currentState}.`);
+  }
+  if (receipt.winner_origin && withinMandateOrigins.size > 0 && !withinMandateOrigins.has(receipt.winner_origin)) {
+    violations.push(`winner_origin ${receipt.winner_origin} never received WITHIN_MANDATE.`);
+  }
+
+  return { passed: violations.length === 0, violations };
+}
+
 function parseCliArgs(argv) {
   let filePath = null;
   let policy = 'ecdsa-p256';
+  let forensic = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--require-policy') {
@@ -416,6 +486,8 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg.startsWith('--require-policy=')) {
       policy = arg.slice('--require-policy='.length);
+    } else if (arg === '--forensic') {
+      forensic = true;
     } else if (!arg.startsWith('-') && !filePath) {
       filePath = arg;
     } else {
@@ -428,7 +500,7 @@ function parseCliArgs(argv) {
   if (!POLICY_REQUIRED_ALGS[policy]) {
     return { error: `Unknown --require-policy "${policy}". Allowed: ${Object.keys(POLICY_REQUIRED_ALGS).join(', ')}` };
   }
-  return { filePath, policy };
+  return { filePath, policy, forensic };
 }
 
 async function main() {
@@ -453,7 +525,15 @@ async function main() {
     process.exit(1);
   }
 
+  const forensicResult = replayForensics(parsed);
+  if (args.forensic && !forensicResult.passed) {
+    console.error('FORENSIC REPLAY FAILED:');
+    for (const v of forensicResult.violations) console.error('  - ' + v);
+    process.exit(1);
+  }
+
   console.log('VERIFICATION PASSED (Cryptographically Authentic)');
+  console.log(`  forensic_replay    : ${forensicResult.passed ? 'PASS' : 'WARN (' + forensicResult.violations.length + ' issue(s))'}`);
   console.log(`  policy             : ${result.policy}`);
   console.log(`  verified_algs      : ${result.verifiedAlgorithms.join(', ')}`);
   console.log(`  session_id         : ${result.sessionId}`);

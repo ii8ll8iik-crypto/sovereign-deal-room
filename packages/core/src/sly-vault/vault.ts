@@ -37,6 +37,17 @@ export class SecretLeakBlockedError extends Error {
   }
 }
 
+export interface AdversaryKnowledgeBound {
+  readonly peerOrigin: PinnedOrigin;
+  /** Highest offer accepted (WITHIN_MANDATE) => adversary deduces ceiling >= lowerBound. */
+  readonly lowerBound: number | null;
+  /** Lowest offer rejected (EXCEEDS_MANDATE) => adversary deduces ceiling < upperBound. */
+  readonly upperBound: number | null;
+  readonly bitsUsed: number;
+  readonly maxBits: number;
+  readonly oracleLocked: boolean;
+}
+
 export interface UntrustedPeerPayload {
   readonly origin: PinnedOrigin;
   readonly text: string;
@@ -98,6 +109,10 @@ export class SlyDataVault {
   readonly #ledger: SignedAuditLedger;
   readonly #leakPatterns: readonly RegExp[];
   readonly #evaluationsByPeer = new Map<PinnedOrigin, number>();
+  readonly #knowledgeBounds = new Map<
+    PinnedOrigin,
+    { lowerBound: number | null; upperBound: number | null; bitsUsed: number }
+  >();
 
   public constructor(params: {
     readonly secretCeiling: number;
@@ -138,6 +153,25 @@ export class SlyDataVault {
   public getRemainingBudget(peerOrigin: PinnedOrigin): number {
     const used = this.#evaluationsByPeer.get(peerOrigin) ?? 0;
     return Math.max(0, this.#policy.maxEvaluationsPerPeer - used);
+  }
+
+  public getAdversaryKnowledgeBound(peerOrigin: PinnedOrigin): AdversaryKnowledgeBound {
+    const entry = this.#knowledgeBounds.get(peerOrigin);
+    const bitsUsed = entry?.bitsUsed ?? 0;
+    return {
+      peerOrigin,
+      lowerBound: entry?.lowerBound ?? null,
+      upperBound: entry?.upperBound ?? null,
+      bitsUsed,
+      maxBits: this.#policy.maxEvaluationsPerPeer,
+      oracleLocked: bitsUsed >= this.#policy.maxEvaluationsPerPeer,
+    };
+  }
+
+  public getAllAdversaryKnowledgeBounds(): readonly AdversaryKnowledgeBound[] {
+    return Array.from(this.#knowledgeBounds.keys()).map((origin) =>
+      this.getAdversaryKnowledgeBound(origin),
+    );
   }
 
   public toJSON(): Record<string, unknown> {
@@ -197,6 +231,29 @@ export class SlyDataVault {
 
     const decision: MandateDecisionBit =
       offer.price <= this.#secretCeiling ? 'WITHIN_MANDATE' : 'EXCEEDS_MANDATE';
+
+    const prevBound = this.#knowledgeBounds.get(offer.peerOrigin) ?? {
+      lowerBound: null,
+      upperBound: null,
+      bitsUsed: 0,
+    };
+    const nextLower =
+      decision === 'WITHIN_MANDATE'
+        ? prevBound.lowerBound === null
+          ? offer.price
+          : Math.max(prevBound.lowerBound, offer.price)
+        : prevBound.lowerBound;
+    const nextUpper =
+      decision === 'EXCEEDS_MANDATE'
+        ? prevBound.upperBound === null
+          ? offer.price
+          : Math.min(prevBound.upperBound, offer.price)
+        : prevBound.upperBound;
+    this.#knowledgeBounds.set(offer.peerOrigin, {
+      lowerBound: nextLower,
+      upperBound: nextUpper,
+      bitsUsed: usedAfter,
+    });
 
     await this.#ledger.append({
       type: 'SLY_DATA_EVALUATED',

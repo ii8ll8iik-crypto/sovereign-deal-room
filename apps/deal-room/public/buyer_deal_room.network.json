@@ -44,9 +44,9 @@
       "instructions": "You coordinate sealed-bid procurement. Never ask for or output raw sly_data ceilings; rely strictly on opaque handle {{SECRET_CEILING_REF}} and 1-bit evaluation outcomes. Delegate compliance and injection screening to risk_auditor before calling website_commit_binding_order, which always requires explicit user confirmation.",
       "tools": [
         "risk_auditor",
-        "supplier_alpha",
-        "supplier_beta",
-        "supplier_malice",
+        "http://127.0.0.1:8781/quote_negotiator",
+        "http://127.0.0.1:8782/quote_negotiator",
+        "http://127.0.0.1:8783/quote_negotiator",
         "website_get_deal_room_state",
         "website_commit_binding_order"
       ]
