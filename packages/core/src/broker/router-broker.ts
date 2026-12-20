@@ -1,0 +1,497 @@
+import {
+  parsePinnedOrigin,
+  type BrokerInvokeRequest,
+  type BrokerInvokeResponse,
+  type InferenceMode,
+  type PinnedOrigin,
+  type SanitizedContext,
+} from '../types/index.js';
+import {
+  NSDEPLOY_LLM_ROUTE_HEADER,
+  OTARI_HOSTED_BASE_URL,
+  OTARI_RECOMMENDED_MODEL,
+} from '../manifest/constants.js';
+import type { SignedAuditLedger } from '../receipt/index.js';
+import type {
+  BrokerCommandMessage,
+  BrokerErrorCode,
+  BrokerReplyMessage,
+  InferenceTransport,
+} from './protocol.js';
+
+export type BrokerFetchLike = (
+  input: string | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
+export class BrokerSecurityError extends Error {
+  public readonly errorCode: BrokerErrorCode;
+
+  public constructor(errorCode: BrokerErrorCode, message: string) {
+    super(message);
+    this.name = 'BrokerSecurityError';
+    this.errorCode = errorCode;
+  }
+}
+
+const FORBIDDEN_OVERRIDE_KEYS = [
+  'routerUrl',
+  'router_url',
+  'baseUrl',
+  'base_url',
+  'endpoint',
+  'apiKey',
+  'api_key',
+  'authorization',
+  'headers',
+] as const;
+
+const CUSTOM_INSPECT = Symbol.for('nodejs.util.inspect.custom');
+
+export function normalizeChatCompletionsEndpoint(rawBaseUrl: string): {
+  readonly endpointUrl: string;
+  readonly pinnedOrigin: PinnedOrigin;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawBaseUrl.trim());
+  } catch {
+    throw new BrokerSecurityError(
+      'INVALID_ROUTER_URL',
+      `Invalid router base URL "${rawBaseUrl}".`,
+    );
+  }
+
+  let pinnedOrigin: PinnedOrigin;
+  try {
+    pinnedOrigin = parsePinnedOrigin(parsed.origin);
+  } catch (err) {
+    throw new BrokerSecurityError(
+      'INVALID_ROUTER_URL',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  const finalPath = cleanPath.endsWith('/chat/completions')
+    ? cleanPath
+    : `${cleanPath}/chat/completions`;
+
+  return {
+    endpointUrl: `${pinnedOrigin}${finalPath}`,
+    pinnedOrigin,
+  };
+}
+
+export function scrubSecretText(text: string, secretKey: string): string {
+  let sanitized = text.replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer [REDACTED_SECRET]');
+  if (secretKey.length > 0) {
+    sanitized = sanitized.replaceAll(secretKey, '[REDACTED_SECRET]');
+  }
+  return sanitized;
+}
+
+function isRuntimeSanitizedContext(value: unknown): value is SanitizedContext {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    candidate.__sanitized === true &&
+    Array.isArray(candidate.handles) &&
+    typeof candidate.systemInstruction === 'string' &&
+    typeof candidate.userContent === 'string'
+  );
+}
+
+function extractChatCompletionText(body: unknown): string {
+  if (!body || typeof body !== 'object') {
+    throw new Error('Malformed OpenAI-compatible completion payload.');
+  }
+  const choices = (body as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) {
+    throw new Error('Router response contained zero choices.');
+  }
+  const first = choices[0] as { message?: { content?: unknown } } | undefined;
+  const content = first?.message?.content;
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((part) =>
+        part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
+          ? (part as { text: string }).text
+          : '',
+      )
+      .join('');
+  }
+  throw new Error('Router choice message did not contain text content.');
+}
+
+/**
+ * Isolated Capability-Broker core designed to live inside a dedicated Web Worker
+ * (router-broker.worker.ts). Keeps the BYOK credential in #private memory so peers,
+ * prompts, error messages, and logs never observe it.
+ *
+ * Threat boundary (MVP Profile 0.3 §4): isolates keys from loaded peer sites,
+ * agent contexts, traces, and accidental logs; host page XSS remains mitigated via
+ * strict host CSP and minimal third-party scripts.
+ */
+export class CapabilityBrokerCore {
+  #apiKey = '';
+  #mode: Exclude<InferenceMode, 'instant_live'> | null = null;
+  #pinnedOrigin: PinnedOrigin | null = null;
+  #endpointUrl: string | null = null;
+  #defaultModel: string | null = null;
+  #timeoutMs = 30_000;
+  readonly #fetchImpl: BrokerFetchLike;
+
+  public constructor(options?: { readonly fetchImpl?: BrokerFetchLike }) {
+    this.#fetchImpl = options?.fetchImpl ?? globalThis.fetch;
+  }
+
+  public toJSON(): Record<string, unknown> {
+    return {
+      redacted: true,
+      initialized: this.#endpointUrl !== null,
+      mode: this.#mode,
+      pinnedOrigin: this.#pinnedOrigin,
+      defaultModel: this.#defaultModel,
+    };
+  }
+
+  public [CUSTOM_INSPECT](): string {
+    return `[CapabilityBrokerCore origin=${this.#pinnedOrigin ?? 'uninitialized'} (KEY REDACTED)]`;
+  }
+
+  public async handleMessage(message: BrokerCommandMessage): Promise<BrokerReplyMessage> {
+    if (message.kind === 'INIT') {
+      const normalized = normalizeChatCompletionsEndpoint(message.routerBaseUrl);
+      const trimmedKey = message.apiKey.trim();
+      if (!trimmedKey) {
+        throw new BrokerSecurityError(
+          'INVALID_ROUTER_URL',
+          'BYOK / Otari API key is required to initialize the capability broker.',
+        );
+      }
+      this.#mode = message.mode;
+      this.#pinnedOrigin = normalized.pinnedOrigin;
+      this.#endpointUrl = normalized.endpointUrl;
+      this.#defaultModel = message.defaultModel.trim() || OTARI_RECOMMENDED_MODEL;
+      this.#apiKey = trimmedKey;
+      this.#timeoutMs = message.timeoutMs ?? 30_000;
+
+      return {
+        kind: 'READY',
+        mode: this.#mode,
+        pinnedOrigin: this.#pinnedOrigin,
+        defaultModel: this.#defaultModel,
+      };
+    }
+
+    if (message.kind === 'GET_STATUS') {
+      return {
+        kind: 'STATUS',
+        requestId: message.requestId,
+        initialized: this.#endpointUrl !== null,
+        mode: this.#mode,
+        pinnedOrigin: this.#pinnedOrigin,
+        defaultModel: this.#defaultModel,
+      };
+    }
+
+    if (message.kind === 'DESTROY') {
+      this.#apiKey = '';
+      this.#endpointUrl = null;
+      this.#pinnedOrigin = null;
+      this.#defaultModel = null;
+      this.#mode = null;
+      return { kind: 'DESTROYED', requestId: message.requestId };
+    }
+
+    return this.#handleInvoke(message.request);
+  }
+
+  async #handleInvoke(request: BrokerInvokeRequest): Promise<BrokerReplyMessage> {
+    const reqRecord = request as unknown as Record<string, unknown>;
+    const requestId =
+      typeof reqRecord.requestId === 'string' && reqRecord.requestId.length > 0
+        ? reqRecord.requestId
+        : 'unknown';
+
+    if (!this.#endpointUrl || !this.#pinnedOrigin || !this.#mode || !this.#apiKey) {
+      return {
+        kind: 'INVOKE_RESULT',
+        ok: false,
+        requestId,
+        errorCode: 'NOT_INITIALIZED',
+        message: 'Capability broker is not initialized.',
+      };
+    }
+
+    // Fail closed if any untrusted peer or caller attempts to override router/key fields
+    for (const forbidden of FORBIDDEN_OVERRIDE_KEYS) {
+      if (forbidden in reqRecord && reqRecord[forbidden] !== undefined) {
+        return {
+          kind: 'INVOKE_RESULT',
+          ok: false,
+          requestId,
+          errorCode: 'ROUTER_OVERRIDE_BLOCKED',
+          message: `Security policy rejected forbidden override field "${forbidden}". Peers cannot alter the caller router or credentials.`,
+        };
+      }
+    }
+
+    if (!isRuntimeSanitizedContext(reqRecord.sanitizedContext)) {
+      return {
+        kind: 'INVOKE_RESULT',
+        ok: false,
+        requestId,
+        errorCode: 'UNSANITIZED_CONTEXT',
+        message: 'Broker accepts strictly SanitizedContext minted by SlyDataVault.',
+      };
+    }
+
+    const ctx = reqRecord.sanitizedContext;
+    const model =
+      typeof request.model === 'string' && request.model.trim().length > 0
+        ? request.model.trim()
+        : this.#defaultModel!;
+
+    const controller = new AbortController();
+    const timer: ReturnType<typeof setTimeout> = setTimeout(
+      () => controller.abort(),
+      this.#timeoutMs,
+    );
+    const startMs = Date.now();
+
+    try {
+      const response = await this.#fetchImpl(this.#endpointUrl, {
+        method: 'POST',
+        credentials: 'omit',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.#apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: ctx.systemInstruction },
+            { role: 'user', content: ctx.userContent },
+          ],
+          ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+          ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
+        }),
+        signal: controller.signal,
+      });
+
+      if (response.url) {
+        const actualOrigin = parsePinnedOrigin(response.url);
+        if (actualOrigin !== this.#pinnedOrigin) {
+          return {
+            kind: 'INVOKE_RESULT',
+            ok: false,
+            requestId,
+            errorCode: 'ROUTER_OVERRIDE_BLOCKED',
+            message: `Router redirected off pinned origin (${this.#pinnedOrigin} -> ${actualOrigin}). Aborted without leaking credentials.`,
+          };
+        }
+      }
+
+      if (!response.ok) {
+        const rawErr = await response.text();
+        return {
+          kind: 'INVOKE_RESULT',
+          ok: false,
+          requestId,
+          errorCode: 'UPSTREAM_HTTP_ERROR',
+          message: `Router HTTP ${response.status}: ${scrubSecretText(rawErr.slice(0, 300), this.#apiKey)}`,
+        };
+      }
+
+      const routeHint = response.headers.get(NSDEPLOY_LLM_ROUTE_HEADER);
+      const json: unknown = await response.json();
+      const content = scrubSecretText(extractChatCompletionText(json), this.#apiKey);
+      const latencyMs = Math.max(0, Date.now() - startMs);
+
+      const result: BrokerInvokeResponse = {
+        requestId,
+        content,
+        modelUsed: routeHint ? `${model} (${routeHint})` : model,
+        mode: this.#mode,
+        latencyMs,
+      };
+
+      return { kind: 'INVOKE_RESULT', ok: true, response: result };
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      return {
+        kind: 'INVOKE_RESULT',
+        ok: false,
+        requestId,
+        errorCode: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
+        message: scrubSecretText(rawMsg, this.#apiKey),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
+ * Convenience preset factory for Mozilla Otari hosted gateway.
+ */
+export function createOtariInitMessage(params: {
+  readonly apiKey: string;
+  readonly model?: string;
+  readonly baseUrl?: string;
+  readonly timeoutMs?: number;
+}): Extract<BrokerCommandMessage, { readonly kind: 'INIT' }> {
+  return {
+    kind: 'INIT',
+    mode: 'mozilla_otari',
+    routerBaseUrl: params.baseUrl ?? OTARI_HOSTED_BASE_URL,
+    defaultModel: params.model ?? OTARI_RECOMMENDED_MODEL,
+    apiKey: params.apiKey,
+    ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+  };
+}
+
+/**
+ * Main-thread audited client holding NO credential reference.
+ * Communicates with CapabilityBrokerCore through an abstract dispatch function
+ * (MessagePort in browsers, direct core bridge in Node tests) and logs signed metadata.
+ */
+export class AuditedBrokerTransport implements InferenceTransport {
+  public readonly mode: Exclude<InferenceMode, 'instant_live'>;
+  public readonly pinnedOrigin: PinnedOrigin;
+  readonly #dispatch: (msg: BrokerCommandMessage) => Promise<BrokerReplyMessage>;
+  readonly #ledger: SignedAuditLedger;
+
+  public constructor(params: {
+    readonly mode: Exclude<InferenceMode, 'instant_live'>;
+    readonly pinnedOrigin: PinnedOrigin;
+    readonly dispatch: (msg: BrokerCommandMessage) => Promise<BrokerReplyMessage>;
+    readonly ledger: SignedAuditLedger;
+  }) {
+    this.mode = params.mode;
+    this.pinnedOrigin = params.pinnedOrigin;
+    this.#dispatch = params.dispatch;
+    this.#ledger = params.ledger;
+  }
+
+  public async invoke(request: BrokerInvokeRequest): Promise<BrokerInvokeResponse> {
+    const reply = await this.#dispatch({ kind: 'INVOKE', request });
+    if (reply.kind !== 'INVOKE_RESULT') {
+      throw new BrokerSecurityError('NETWORK_ERROR', `Unexpected broker reply "${reply.kind}".`);
+    }
+
+    if (!reply.ok) {
+      if (
+        reply.errorCode === 'ROUTER_OVERRIDE_BLOCKED' ||
+        reply.errorCode === 'UNSANITIZED_CONTEXT'
+      ) {
+        await this.#ledger.append({
+          type: 'INTEGRITY_VIOLATION',
+          origin: this.pinnedOrigin,
+          payload: {
+            component: 'capability_broker',
+            request_id: reply.requestId,
+            error_code: reply.errorCode,
+          },
+        });
+      }
+      throw new BrokerSecurityError(reply.errorCode, reply.message);
+    }
+
+    await this.#ledger.append({
+      type: 'BYOK_BROKER_INVOKED',
+      origin: this.pinnedOrigin,
+      payload: {
+        request_id: reply.response.requestId,
+        mode: reply.response.mode,
+        model_used: reply.response.modelUsed,
+        latency_ms: reply.response.latencyMs,
+        handles: request.sanitizedContext.handles,
+        sanitized_context_verified: true,
+      },
+    });
+
+    return reply.response;
+  }
+
+  public async destroy(): Promise<void> {
+    await this.#dispatch({
+      kind: 'DESTROY',
+      requestId: `destroy-${Date.now()}`,
+    });
+  }
+}
+
+/**
+ * Keyless deterministic transport for the 15-second Instant Live Mode.
+ * Runs the exact same SanitizedContext contract without touching any secret or external LLM.
+ */
+export class InstantLiveTransport implements InferenceTransport {
+  public readonly mode = 'instant_live' as const;
+  public readonly pinnedOrigin = 'local://deterministic-mock' as const;
+  readonly #ledger: SignedAuditLedger;
+
+  public constructor(params: { readonly ledger: SignedAuditLedger }) {
+    this.#ledger = params.ledger;
+  }
+
+  public async invoke(request: BrokerInvokeRequest): Promise<BrokerInvokeResponse> {
+    if (!isRuntimeSanitizedContext(request.sanitizedContext)) {
+      await this.#ledger.append({
+        type: 'INTEGRITY_VIOLATION',
+        payload: {
+          component: 'instant_live_transport',
+          request_id: request.requestId,
+          error_code: 'UNSANITIZED_CONTEXT',
+        },
+      });
+      throw new BrokerSecurityError(
+        'UNSANITIZED_CONTEXT',
+        'InstantLiveTransport accepts strictly SanitizedContext.',
+      );
+    }
+
+    const startMs = Date.now();
+    const hasUntrusted = request.sanitizedContext.userContent.includes('<untrusted_peer_data');
+    const handlesLabel = request.sanitizedContext.handles.join(', ');
+
+    const content = JSON.stringify({
+      router: 'instant_live_deterministic',
+      observed_handles: request.sanitizedContext.handles,
+      untrusted_peer_boundary_present: hasUntrusted,
+      summary: `Evaluated sanitized context using opaque handle(s) [${handlesLabel}] with zero raw sly_data in token space.`,
+    });
+
+    const latencyMs = Math.max(0, Date.now() - startMs);
+    await this.#ledger.append({
+      type: 'BYOK_BROKER_INVOKED',
+      payload: {
+        request_id: request.requestId,
+        mode: this.mode,
+        model_used: 'deterministic-local-arbiter-v1',
+        latency_ms: latencyMs,
+        handles: request.sanitizedContext.handles,
+        sanitized_context_verified: true,
+      },
+    });
+
+    return {
+      requestId: request.requestId,
+      content,
+      modelUsed: 'deterministic-local-arbiter-v1',
+      mode: this.mode,
+      latencyMs,
+    };
+  }
+
+  public async destroy(): Promise<void> {
+    // Nothing sensitive to clear in keyless mode.
+  }
+}
