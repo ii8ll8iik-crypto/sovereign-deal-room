@@ -1,47 +1,104 @@
 import type { PinnedOrigin, Sha256Hex, Sha384Sri } from './brands.js';
 
+export type ActionEffect = 'read' | 'write' | 'irreversible';
+
 export interface ManifestNetworkEntry {
   readonly name: string;
   readonly front_man: string;
   readonly hocon: string;
-  readonly description: string;
+  readonly description?: string;
+  readonly tags?: readonly string[];
+  readonly sample_queries?: readonly string[];
+}
+
+export interface LlmRouterConfig {
+  readonly base_url: string;
+  readonly mock?: boolean;
+  readonly byok_router?: string;
+  readonly publisher_funded?: boolean;
 }
 
 export interface PeerPolicy {
-  readonly allowed_origins: readonly string[];
+  readonly mode: 'open' | 'allowlist' | (string & {});
+  readonly deny_origins: readonly string[];
+  readonly note?: string;
+  /** Optional backward-compat field from early drafts. */
+  readonly allowed_origins?: readonly string[];
+}
+
+export interface ManifestActionsConfig {
+  readonly version: 1;
+  readonly bridge?: string;
+  readonly pages?: readonly string[];
+  readonly hostPage?: boolean;
+  readonly modules?: readonly string[];
+  readonly callerOrigins?: readonly string[];
+  readonly catalog?: string;
+  readonly module?: string;
+  readonly agentTools?: readonly string[];
 }
 
 export interface AgentManifest {
-  readonly spec_version: '0.3';
-  readonly site_name: string;
+  readonly brand?: string;
+  readonly spec_version?: string;
+  readonly site_name?: string;
   readonly networks: readonly ManifestNetworkEntry[];
+  readonly llm_router?: LlmRouterConfig;
+  /** Top-level allowlist used by nsdeploy (supports origins or site base URLs). */
+  readonly allowed_peers?: readonly string[];
   readonly peer_policy?: PeerPolicy;
+  readonly agent_mcp?: Readonly<Record<string, unknown>>;
+  readonly theme?: Readonly<Record<string, unknown>>;
+  readonly linking?: Readonly<Record<string, unknown>>;
+  readonly deployment?: Readonly<Record<string, unknown>>;
+  readonly welcome?: Readonly<Record<string, unknown>>;
+  readonly actions?: ManifestActionsConfig;
+}
+
+export interface McpToolDescriptor {
+  readonly url: string;
+  readonly tools?: readonly string[];
+}
+
+export type ToolReference = string | McpToolDescriptor;
+
+export interface AgentFunctionSchema {
+  readonly description: string;
+  readonly parameters?: Readonly<Record<string, unknown>>;
+  readonly returns?: Readonly<Record<string, unknown>>;
 }
 
 export interface CodedToolSpec {
   readonly name: string;
   readonly description: string;
   readonly script_url: string;
-  readonly integrity: Sha384Sri;
+  readonly integrity?: Sha384Sri;
   readonly timeout_ms?: number;
 }
 
+/** Neuro SAN HOCON-as-JSON agent entry inside top-level `tools`. */
 export interface AgentNodeSpec {
   readonly name: string;
-  readonly role: string;
-  readonly instructions: string;
-  readonly tools?: readonly string[];
+  readonly function: AgentFunctionSchema;
+  readonly instructions?: string;
+  readonly tools?: readonly ToolReference[];
+  readonly llm_config?: Readonly<Record<string, unknown>>;
+  readonly class?: string;
+  readonly allow?: Readonly<Record<string, unknown>>;
   readonly coded_tools?: readonly CodedToolSpec[];
-  readonly allow_self_reentry?: boolean;
 }
 
+/** Canonical Neuro SAN resolved network definition (.network.json). */
 export interface NetworkDefinition {
-  readonly name: string;
-  readonly version: string;
-  readonly front_man: string;
-  readonly max_hops?: number;
-  readonly timeout_ms?: number;
-  readonly agents: readonly AgentNodeSpec[];
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly llm_config?: Readonly<Record<string, unknown>>;
+  readonly max_steps?: number;
+  readonly max_execution_seconds?: number;
+  readonly commondefs?: Readonly<Record<string, unknown>>;
+  readonly link_slots?: Readonly<Record<string, unknown>>;
+  readonly link_labels?: Readonly<Record<string, string>>;
+  readonly cruse?: Readonly<Record<string, unknown>>;
+  readonly tools: readonly AgentNodeSpec[];
 }
 
 export interface LinksFile {
@@ -49,13 +106,19 @@ export interface LinksFile {
   readonly networks: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
-/**
- * Load-bearing proof that a peer's raw bytes were fetched, validated,
- * hashed via SHA-256, and pinned to an exact origin.
- * The Arbiter refuses any offer lacking a valid PinnedPeerArtifact.
- */
+export interface ResolvedPeerTarget {
+  readonly peerNetworkUrl: string;
+  readonly siteBaseUrl: string;
+  readonly origin: PinnedOrigin;
+  readonly networkName: string;
+  readonly manifestUrl: string;
+}
+
 export interface PinnedPeerArtifact {
   readonly origin: PinnedOrigin;
+  readonly siteBaseUrl: string;
+  readonly networkName: string;
+  readonly frontMan: string;
   readonly manifestUrl: string;
   readonly networkUrl: string;
   readonly manifestSha256: Sha256Hex;
@@ -64,15 +127,19 @@ export interface PinnedPeerArtifact {
   readonly networkByteLength: number;
   readonly manifest: AgentManifest;
   readonly network: NetworkDefinition;
+  readonly manifestRawText: string;
+  readonly networkRawText: string;
   readonly pinnedAt: string;
   readonly approvedByUser: boolean;
+  readonly redirectedFromOrigin?: PinnedOrigin;
 }
 
 export interface PinDiffSummary {
   readonly artifact: 'manifest' | 'network';
   readonly expectedSha256: Sha256Hex;
   readonly actualSha256: Sha256Hex;
-  readonly previewDiff?: string;
+  readonly firstDiffOffset: number | null;
+  readonly previewDiff: string;
 }
 
 export type PinVerificationResult =
@@ -90,7 +157,9 @@ export type PinVerificationResult =
   | {
       readonly status: 'CROSS_ORIGIN_REDIRECT';
       readonly expectedOrigin: PinnedOrigin;
+      readonly redirectedOrigin: PinnedOrigin;
       readonly actualUrl: string;
+      readonly requiresReconsent: true;
       readonly detectedAt: string;
     }
   | {

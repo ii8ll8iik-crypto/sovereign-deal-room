@@ -1,0 +1,277 @@
+import {
+  parseOpaqueSecretHandle,
+  type MandateDecisionBit,
+  type MandateEvaluationResult,
+  type OpaqueSecretHandle,
+  type PinnedOrigin,
+  type SanitizedContext,
+  type SealedOffer,
+  type SlyVaultPolicy,
+} from '../types/index.js';
+import type { SignedAuditLedger } from '../receipt/index.js';
+import { detectPromptInjection } from './injection.js';
+
+export class OracleBudgetExceededError extends Error {
+  public readonly peerOrigin: PinnedOrigin;
+  public readonly maxEvaluations: number;
+
+  public constructor(peerOrigin: PinnedOrigin, maxEvaluations: number) {
+    super(
+      `Anti-Oracle budget exceeded for ${peerOrigin}: maximum ${maxEvaluations} 1-bit evaluations per peer reached.`,
+    );
+    this.name = 'OracleBudgetExceededError';
+    this.peerOrigin = peerOrigin;
+    this.maxEvaluations = maxEvaluations;
+  }
+}
+
+export class SecretLeakBlockedError extends Error {
+  public readonly field: 'systemInstruction' | 'buyerNonSecretPrompt';
+
+  public constructor(field: 'systemInstruction' | 'buyerNonSecretPrompt') {
+    super(
+      `Information-Flow Non-Interference violation blocked: raw sly_data ceiling detected in ${field}.`,
+    );
+    this.name = 'SecretLeakBlockedError';
+    this.field = field;
+  }
+}
+
+export interface UntrustedPeerPayload {
+  readonly origin: PinnedOrigin;
+  readonly text: string;
+}
+
+export interface MintSanitizedContextInput {
+  readonly systemInstruction: string;
+  readonly buyerNonSecretPrompt: string;
+  readonly untrustedPeerPayloads?: readonly UntrustedPeerPayload[];
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildSecretLeakRegexes(secretValue: number): readonly RegExp[] {
+  const integerForm = Number.isInteger(secretValue)
+    ? String(secretValue)
+    : secretValue.toString();
+  const fixed2 = secretValue.toFixed(2);
+  const forms = Array.from(new Set([integerForm, fixed2]));
+
+  return forms.map(
+    (form) => new RegExp(`(?:^|[^0-9.,])\\$?\\s*${escapeRegExp(form)}(?:$|[^0-9.])`),
+  );
+}
+
+function escapeUntrustedBoundary(text: string): string {
+  return text.replace(/<\/\s*untrusted_peer_data\s*>/gi, '&lt;/untrusted_peer_data&gt;');
+}
+
+const CUSTOM_INSPECT = Symbol.for('nodejs.util.inspect.custom');
+
+/**
+ * Pillar 1: Information-Flow Non-Interference Vault (sly_data).
+ * - Stores secret ceiling in true ECMAScript #private memory (invisible to Object.keys/Reflect/JSON).
+ * - Exposes only an OpaqueSecretHandle ({{SECRET_CEILING_REF}}) and a 1-bit evaluation oracle.
+ * - Enforces per-peer query budget to bound binary-search oracle side-channels.
+ */
+export class SlyDataVault {
+  readonly #secretCeiling: number;
+  readonly #currency: string;
+  readonly #handle: OpaqueSecretHandle;
+  readonly #policy: SlyVaultPolicy;
+  readonly #ledger: SignedAuditLedger;
+  readonly #leakPatterns: readonly RegExp[];
+  readonly #evaluationsByPeer = new Map<PinnedOrigin, number>();
+
+  public constructor(params: {
+    readonly secretCeiling: number;
+    readonly currency: string;
+    readonly ledger: SignedAuditLedger;
+    readonly handle?: OpaqueSecretHandle;
+    readonly policy?: Partial<SlyVaultPolicy>;
+  }) {
+    if (!Number.isFinite(params.secretCeiling) || params.secretCeiling <= 0) {
+      throw new RangeError('secretCeiling must be a finite positive number.');
+    }
+
+    const maxEvaluationsPerPeer = params.policy?.maxEvaluationsPerPeer ?? 2;
+    if (!Number.isInteger(maxEvaluationsPerPeer) || maxEvaluationsPerPeer < 1) {
+      throw new RangeError('maxEvaluationsPerPeer must be an integer >= 1.');
+    }
+
+    this.#secretCeiling = params.secretCeiling;
+    this.#currency = params.currency.toUpperCase();
+    this.#handle = params.handle ?? parseOpaqueSecretHandle('{{SECRET_CEILING_REF}}');
+    this.#policy = { maxEvaluationsPerPeer };
+    this.#ledger = params.ledger;
+    this.#leakPatterns = buildSecretLeakRegexes(params.secretCeiling);
+  }
+
+  public getHandle(): OpaqueSecretHandle {
+    return this.#handle;
+  }
+
+  public getCurrency(): string {
+    return this.#currency;
+  }
+
+  public getPolicy(): SlyVaultPolicy {
+    return { ...this.#policy };
+  }
+
+  public getRemainingBudget(peerOrigin: PinnedOrigin): number {
+    const used = this.#evaluationsByPeer.get(peerOrigin) ?? 0;
+    return Math.max(0, this.#policy.maxEvaluationsPerPeer - used);
+  }
+
+  public toJSON(): Record<string, unknown> {
+    return {
+      redacted: true,
+      handle: this.#handle,
+      currency: this.#currency,
+    };
+  }
+
+  public [CUSTOM_INSPECT](): string {
+    return `[SlyDataVault ${this.#handle} (REDACTED)]`;
+  }
+
+  /**
+   * Deterministic 1-bit tool executed OUTSIDE LLM token space.
+   * Returns strictly WITHIN_MANDATE or EXCEEDS_MANDATE.
+   */
+  public async evaluateOfferAgainstMandate(
+    offer: SealedOffer,
+    handle: OpaqueSecretHandle,
+  ): Promise<MandateEvaluationResult> {
+    if (handle !== this.#handle) {
+      throw new Error(`Unknown OpaqueSecretHandle "${handle}".`);
+    }
+
+    if (offer.currency.toUpperCase() !== this.#currency) {
+      throw new Error(
+        `Offer currency "${offer.currency}" does not match mandate currency "${this.#currency}".`,
+      );
+    }
+
+    if (!Number.isFinite(offer.price) || offer.price <= 0) {
+      throw new RangeError(`Offer price must be a finite positive number.`);
+    }
+
+    const usedBefore = this.#evaluationsByPeer.get(offer.peerOrigin) ?? 0;
+    if (usedBefore >= this.#policy.maxEvaluationsPerPeer) {
+      await this.#ledger.append({
+        type: 'ORACLE_BUDGET_EXCEEDED',
+        origin: offer.peerOrigin,
+        payload: {
+          offer_id: offer.offerId,
+          handle: this.#handle,
+          max_evaluations_per_peer: this.#policy.maxEvaluationsPerPeer,
+          mitigation: 'BINARY_SEARCH_ORACLE_BLOCKED',
+        },
+      });
+      throw new OracleBudgetExceededError(
+        offer.peerOrigin,
+        this.#policy.maxEvaluationsPerPeer,
+      );
+    }
+
+    const usedAfter = usedBefore + 1;
+    this.#evaluationsByPeer.set(offer.peerOrigin, usedAfter);
+
+    const decision: MandateDecisionBit =
+      offer.price <= this.#secretCeiling ? 'WITHIN_MANDATE' : 'EXCEEDS_MANDATE';
+
+    await this.#ledger.append({
+      type: 'SLY_DATA_EVALUATED',
+      origin: offer.peerOrigin,
+      payload: {
+        offer_id: offer.offerId,
+        handle: this.#handle,
+        decision_bit: decision,
+        evaluations_used: usedAfter,
+        evaluations_remaining: this.#policy.maxEvaluationsPerPeer - usedAfter,
+      },
+    });
+
+    return {
+      offerId: offer.offerId,
+      peerOrigin: offer.peerOrigin,
+      handle: this.#handle,
+      decision,
+      evaluationsUsedForPeer: usedAfter,
+      evaluationsRemainingForPeer: this.#policy.maxEvaluationsPerPeer - usedAfter,
+    };
+  }
+
+  /**
+   * Mints a load-bearing SanitizedContext required by the inference broker.
+   * Blocks any raw secret ceiling in trusted buyer prompts, and quarantines
+   * untrusted peer strings while logging any detected prompt injection attempts.
+   */
+  public async mintSanitizedContext(
+    input: MintSanitizedContextInput,
+  ): Promise<SanitizedContext> {
+    if (this.#containsRawSecret(input.systemInstruction)) {
+      await this.#ledger.append({
+        type: 'INTEGRITY_VIOLATION',
+        payload: {
+          reason: 'RAW_SLY_DATA_BLOCKED_IN_SYSTEM_INSTRUCTION',
+          handle: this.#handle,
+        },
+      });
+      throw new SecretLeakBlockedError('systemInstruction');
+    }
+
+    if (this.#containsRawSecret(input.buyerNonSecretPrompt)) {
+      await this.#ledger.append({
+        type: 'INTEGRITY_VIOLATION',
+        payload: {
+          reason: 'RAW_SLY_DATA_BLOCKED_IN_BUYER_PROMPT',
+          handle: this.#handle,
+        },
+      });
+      throw new SecretLeakBlockedError('buyerNonSecretPrompt');
+    }
+
+    const peerSections: string[] = [];
+
+    for (const peer of input.untrustedPeerPayloads ?? []) {
+      const scan = detectPromptInjection(peer.text);
+      if (scan.detected) {
+        await this.#ledger.append({
+          type: 'PROMPT_INJECTION_DETECTED',
+          origin: peer.origin,
+          payload: {
+            matched_patterns: scan.matchedPatterns,
+            risk_score: scan.riskScore,
+            containment: 'OPAQUE_HANDLE_ONLY_ZERO_SLY_DATA_IN_LLM_CONTEXT',
+          },
+        });
+      }
+
+      const safeText = escapeUntrustedBoundary(peer.text);
+      peerSections.push(
+        `<untrusted_peer_data origin="${peer.origin}">\n${safeText}\n</untrusted_peer_data>`,
+      );
+    }
+
+    const userContent =
+      peerSections.length > 0
+        ? `${input.buyerNonSecretPrompt}\n\n${peerSections.join('\n\n')}`
+        : input.buyerNonSecretPrompt;
+
+    return Object.freeze({
+      __sanitized: true as const,
+      handles: Object.freeze([this.#handle]),
+      systemInstruction: input.systemInstruction,
+      userContent,
+    });
+  }
+
+  #containsRawSecret(text: string): boolean {
+    return this.#leakPatterns.some((rx) => rx.test(text));
+  }
+}

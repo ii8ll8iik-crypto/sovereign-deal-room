@@ -43,7 +43,7 @@ export function parsePinnedOrigin(rawUrl: string): PinnedOrigin {
   const isHttps = parsed.protocol === 'https:';
   const isLocalDev =
     parsed.protocol === 'http:' &&
-    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]');
 
   if (!isHttps && !isLocalDev) {
     throw new TypeError(
