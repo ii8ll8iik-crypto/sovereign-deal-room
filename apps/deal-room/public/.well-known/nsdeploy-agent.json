@@ -1,0 +1,8 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "site": "http://127.0.0.1:5173",
+  "network": "buyer_deal_room",
+  "front_man": "deal_coordinator",
+  "available": false,
+  "reason": "Static zero-server browser deployment."
+}

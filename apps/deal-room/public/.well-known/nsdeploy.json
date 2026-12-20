@@ -1,0 +1,47 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "buyer_deal_room",
+      "front_man": "deal_coordinator",
+      "aliases": [
+        "buyer_deal_room",
+        "deal_coordinator"
+      ],
+      "url": "http://127.0.0.1:5173/buyer_deal_room"
+    }
+  ],
+  "imports": [
+    {
+      "network": "buyer_deal_room",
+      "reference": "supplier_alpha",
+      "callers": [
+        "deal_coordinator"
+      ],
+      "status": "linked",
+      "target": "http://127.0.0.1:8781/quote_negotiator"
+    },
+    {
+      "network": "buyer_deal_room",
+      "reference": "supplier_beta",
+      "callers": [
+        "deal_coordinator"
+      ],
+      "status": "linked",
+      "target": "http://127.0.0.1:8782/quote_negotiator"
+    },
+    {
+      "network": "buyer_deal_room",
+      "reference": "supplier_malice",
+      "callers": [
+        "deal_coordinator"
+      ],
+      "status": "linked",
+      "target": "http://127.0.0.1:8783/quote_negotiator"
+    }
+  ],
+  "site": "http://127.0.0.1:5173",
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

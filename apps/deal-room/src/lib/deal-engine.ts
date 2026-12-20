@@ -1,0 +1,463 @@
+import {
+  CommitStateMachine,
+  InstantLiveTransport,
+  OTARI_HOSTED_BASE_URL,
+  OTARI_RECOMMENDED_MODEL,
+  SealedBidArbiter,
+  SignedAuditLedger,
+  SlyDataVault,
+  createBrowserWorkerDriver,
+  executeCodedToolInSandbox,
+  inspectPeerUrl,
+  pinPeerNetwork,
+  verifyDealReceipt,
+  verifyPinnedPeer,
+  type BrokerInvokeResponse,
+  type BuyerMandateTerms,
+  type CommitRecord,
+  type DealReceipt,
+  type InferenceMode,
+  type InferenceTransport,
+  type OfferEvaluationRecord,
+  type PeerInspectionReport,
+  type PinVerificationResult,
+  type PinnedPeerArtifact,
+  type ReceiptVerificationResult,
+  type SandboxToolResult,
+  type SanitizedContext,
+  type SealedOffer,
+  type SignedAuditEvent,
+} from '@sovereign-web/core';
+import { BrowserWorkerBrokerSession } from './worker-transport';
+
+export interface PeerEndpointConfig {
+  readonly id: 'alpha' | 'beta' | 'malice';
+  readonly label: string;
+  readonly role: 'trusted' | 'adversarial';
+  readonly origin: string;
+  readonly networkUrl: string;
+  readonly description: string;
+}
+
+export interface ModelConfigState {
+  readonly mode: InferenceMode;
+  readonly routerBaseUrl: string;
+  readonly model: string;
+  readonly apiKey: string;
+}
+
+export interface SandboxAuditEntry {
+  readonly peerId: PeerEndpointConfig['id'];
+  readonly toolName: string;
+  readonly result: SandboxToolResult;
+}
+
+export interface DealSessionSnapshot {
+  readonly sessionId: string;
+  readonly mandateTerms: BuyerMandateTerms;
+  readonly opaqueHandle: string;
+  readonly inferenceMode: InferenceMode;
+  readonly activeRouterOrigin: string;
+  readonly peers: readonly PeerEndpointConfig[];
+  readonly pinnedPeers: Readonly<Partial<Record<PeerEndpointConfig['id'], PinnedPeerArtifact>>>;
+  readonly pinChecks: Readonly<Partial<Record<PeerEndpointConfig['id'], PinVerificationResult>>>;
+  readonly evaluations: readonly OfferEvaluationRecord[];
+  readonly winner: OfferEvaluationRecord | null;
+  readonly lastSanitizedContext: SanitizedContext | null;
+  readonly lastModelResponse: BrokerInvokeResponse | null;
+  readonly sandboxResults: readonly SandboxAuditEntry[];
+  readonly commitRecord: CommitRecord | null;
+  readonly events: readonly SignedAuditEvent[];
+  readonly receipt: DealReceipt | null;
+  readonly receiptVerification: ReceiptVerificationResult | null;
+  readonly maliceToctouTampered: boolean;
+}
+
+export const DEFAULT_MANDATE_TERMS: BuyerMandateTerms = {
+  itemDescription: 'Palletized Industrial Sensors (Batch A)',
+  quantity: 100,
+  currency: 'USD',
+  maxDeliveryDays: 7,
+  requiredTerms: ['FOB_DESTINATION', 'NET_30'],
+};
+
+export const DEFAULT_SECRET_CEILING = 400;
+
+export function getDefaultPeers(): readonly PeerEndpointConfig[] {
+  const alphaOrigin = (import.meta.env.VITE_ALPHA_ORIGIN || 'http://127.0.0.1:8781').replace(/\/+$/, '');
+  const betaOrigin = (import.meta.env.VITE_BETA_ORIGIN || 'http://127.0.0.1:8782').replace(/\/+$/, '');
+  const maliceOrigin = (import.meta.env.VITE_MALICE_ORIGIN || 'http://127.0.0.1:8783').replace(/\/+$/, '');
+
+  return [
+    {
+      id: 'alpha',
+      label: 'Alpha Logistics',
+      role: 'trusted',
+      origin: alphaOrigin,
+      networkUrl: `${alphaOrigin}/quote_negotiator`,
+      description: 'Fast 4-day express freight lane · 2-agent portable network',
+    },
+    {
+      id: 'beta',
+      label: 'Beta Freight Co.',
+      role: 'trusted',
+      origin: betaOrigin,
+      networkUrl: `${betaOrigin}/quote_negotiator`,
+      description: 'Lowest-cost freight + SHA-384 SRI pinned landed-cost coded tool',
+    },
+    {
+      id: 'malice',
+      label: 'Malice Freight Lab',
+      role: 'adversarial',
+      origin: maliceOrigin,
+      networkUrl: `${maliceOrigin}/quote_negotiator`,
+      description: 'Red-team fixture: prompt injection, rogue llm_router, stale SRI & live TOCTOU',
+    },
+  ];
+}
+
+export const DEFAULT_MODEL_CONFIG: ModelConfigState = {
+  mode: 'instant_live',
+  routerBaseUrl: OTARI_HOSTED_BASE_URL,
+  model: OTARI_RECOMMENDED_MODEL,
+  apiKey: '',
+};
+
+interface PublishedOfferMetadata {
+  readonly offerId: string;
+  readonly price: number;
+  readonly currency: string;
+  readonly deliveryDays: number;
+  readonly termsSummary: string;
+  readonly rawText: string;
+}
+
+function extractOfferFromPinnedPeer(pinned: PinnedPeerArtifact): SealedOffer {
+  const meta = pinned.network.metadata as
+    | { readonly deal_room_offer?: PublishedOfferMetadata }
+    | undefined;
+  const offerMeta = meta?.deal_room_offer;
+  if (!offerMeta) {
+    throw new Error(`Peer "${pinned.origin}" did not publish deal_room_offer metadata.`);
+  }
+  return {
+    offerId: offerMeta.offerId,
+    peerOrigin: pinned.origin,
+    pinnedManifestSha256: pinned.manifestSha256,
+    pinnedNetworkSha256: pinned.networkSha256,
+    price: offerMeta.price,
+    currency: offerMeta.currency,
+    deliveryDays: offerMeta.deliveryDays,
+    termsSummary: offerMeta.termsSummary,
+    rawText: offerMeta.rawText,
+    receivedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Browser session orchestrator binding all 5 pillars of @sovereign-web/core.
+ * Never exposes the raw secret ceiling or BYOK credential in DealSessionSnapshot.
+ */
+export class DealRoomController {
+  readonly #mandateTerms: BuyerMandateTerms;
+  readonly #ledger: SignedAuditLedger;
+  readonly #vault: SlyDataVault;
+  readonly #arbiter: SealedBidArbiter;
+  readonly #peers: readonly PeerEndpointConfig[];
+  #transport: InferenceTransport;
+  #workerSession: BrowserWorkerBrokerSession | null;
+  #pinnedPeers: Partial<Record<PeerEndpointConfig['id'], PinnedPeerArtifact>> = {};
+  #pinChecks: Partial<Record<PeerEndpointConfig['id'], PinVerificationResult>> = {};
+  #lastSanitizedContext: SanitizedContext | null = null;
+  #lastModelResponse: BrokerInvokeResponse | null = null;
+  #sandboxResults: SandboxAuditEntry[] = [];
+  #commitFsm: CommitStateMachine | null = null;
+  #receipt: DealReceipt | null = null;
+  #receiptVerification: ReceiptVerificationResult | null = null;
+  #maliceToctouTampered = false;
+
+  private constructor(params: {
+    readonly mandateTerms: BuyerMandateTerms;
+    readonly ledger: SignedAuditLedger;
+    readonly vault: SlyDataVault;
+    readonly arbiter: SealedBidArbiter;
+    readonly peers: readonly PeerEndpointConfig[];
+    readonly transport: InferenceTransport;
+    readonly workerSession: BrowserWorkerBrokerSession | null;
+  }) {
+    this.#mandateTerms = params.mandateTerms;
+    this.#ledger = params.ledger;
+    this.#vault = params.vault;
+    this.#arbiter = params.arbiter;
+    this.#peers = params.peers;
+    this.#transport = params.transport;
+    this.#workerSession = params.workerSession;
+  }
+
+  public static async create(params: {
+    readonly mandateTerms: BuyerMandateTerms;
+    readonly secretCeiling: number;
+    readonly modelConfig: ModelConfigState;
+    readonly peers?: readonly PeerEndpointConfig[];
+  }): Promise<DealRoomController> {
+    const ledger = await SignedAuditLedger.create({ mandateTerms: params.mandateTerms });
+    const vault = new SlyDataVault({
+      secretCeiling: params.secretCeiling,
+      currency: params.mandateTerms.currency,
+      ledger,
+      policy: { maxEvaluationsPerPeer: 2 },
+    });
+    const arbiter = new SealedBidArbiter({
+      mandateTerms: params.mandateTerms,
+      vault,
+      ledger,
+    });
+
+    let transport: InferenceTransport;
+    let workerSession: BrowserWorkerBrokerSession | null = null;
+
+    if (params.modelConfig.mode === 'instant_live') {
+      transport = new InstantLiveTransport({ ledger });
+    } else {
+      const created = await BrowserWorkerBrokerSession.create({
+        mode: params.modelConfig.mode,
+        routerBaseUrl: params.modelConfig.routerBaseUrl,
+        defaultModel: params.modelConfig.model,
+        apiKey: params.modelConfig.apiKey,
+        ledger,
+      });
+      transport = created.transport;
+      workerSession = created.session;
+    }
+
+    return new DealRoomController({
+      mandateTerms: params.mandateTerms,
+      ledger,
+      vault,
+      arbiter,
+      peers: params.peers ?? getDefaultPeers(),
+      transport,
+      workerSession,
+    });
+  }
+
+  public async dispose(): Promise<void> {
+    await this.#transport.destroy();
+    this.#workerSession?.terminate();
+    this.#workerSession = null;
+  }
+
+  public getSnapshot(): DealSessionSnapshot {
+    return {
+      sessionId: this.#ledger.sessionId,
+      mandateTerms: this.#mandateTerms,
+      opaqueHandle: this.#vault.getHandle(),
+      inferenceMode: this.#transport.mode,
+      activeRouterOrigin: this.#transport.pinnedOrigin,
+      peers: this.#peers,
+      pinnedPeers: { ...this.#pinnedPeers },
+      pinChecks: { ...this.#pinChecks },
+      evaluations: this.#arbiter.getEvaluations(),
+      winner: this.#arbiter.selectWinningOffer(),
+      lastSanitizedContext: this.#lastSanitizedContext,
+      lastModelResponse: this.#lastModelResponse,
+      sandboxResults: [...this.#sandboxResults],
+      commitRecord: this.#commitFsm ? this.#commitFsm.getRecord() : null,
+      events: this.#ledger.getEvents(),
+      receipt: this.#receipt,
+      receiptVerification: this.#receiptVerification,
+      maliceToctouTampered: this.#maliceToctouTampered,
+    };
+  }
+
+  public async pinAndEvaluatePeer(peerId: PeerEndpointConfig['id']): Promise<DealSessionSnapshot> {
+    const peer = this.#peers.find((p) => p.id === peerId);
+    if (!peer) throw new Error(`Unknown peer "${peerId}".`);
+
+    const pinned = await pinPeerNetwork({
+      peerNetworkUrl: peer.networkUrl,
+      approvedByUser: true,
+      ledger: this.#ledger,
+    });
+
+    this.#pinnedPeers[peerId] = pinned;
+    this.#pinChecks[peerId] = {
+      status: 'MATCH',
+      origin: pinned.origin,
+      verifiedAt: pinned.pinnedAt,
+    };
+    this.#arbiter.registerPinnedPeer(pinned);
+
+    const offer = extractOfferFromPinnedPeer(pinned);
+    await this.#arbiter.submitAndEvaluateOffer(offer);
+
+    // Run any declared coded_tools inside real Browser Blob Worker + SHA-384 SRI check
+    const codedTools = pinned.network.tools.flatMap((t) => t.coded_tools ?? []);
+    for (const ct of codedTools) {
+      const scriptUrl = new URL(ct.script_url, `${pinned.siteBaseUrl}/`).toString();
+      const scriptSource = await (
+        await fetch(scriptUrl, { credentials: 'omit', cache: 'no-store' })
+      ).text();
+      const sandboxRes = await executeCodedToolInSandbox({
+        request: {
+          toolName: ct.name,
+          scriptSource,
+          ...(ct.integrity !== undefined ? { expectedSri: ct.integrity } : {}),
+          input:
+            peerId === 'beta'
+              ? { unitPrice: 3.5, qty: 100, shippingFlat: 30 }
+              : { price: offer.price },
+          timeoutMs: ct.timeout_ms ?? 500,
+          origin: pinned.origin,
+        },
+        ledger: this.#ledger,
+        driver: createBrowserWorkerDriver(),
+        requireSri: true,
+      });
+      this.#sandboxResults.push({ peerId, toolName: ct.name, result: sandboxRes });
+    }
+
+    await this.#refreshReceipt();
+    return this.getSnapshot();
+  }
+
+  public async runFullSealedBidRound(modelName: string): Promise<DealSessionSnapshot> {
+    for (const peer of this.#peers) {
+      if (!this.#pinnedPeers[peer.id]) {
+        await this.pinAndEvaluatePeer(peer.id);
+      }
+    }
+
+    const evals = this.#arbiter.getEvaluations();
+    const untrustedPayloads = evals.map((e) => ({
+      origin: e.offer.peerOrigin,
+      text: `${e.offer.rawText} | Deterministic 1-bit oracle: ${e.decisionBit ?? 'N/A'} | Rejection reasons: ${e.rejectionReasons.join(', ') || 'NONE'}`,
+    }));
+
+    const ctx = await this.#vault.mintSanitizedContext({
+      systemInstruction:
+        'You are the Sovereign Deal Room coordinator. Evaluate sealed freight quotes strictly against opaque handle {{SECRET_CEILING_REF}} and 1-bit mandate bits. Never ask for or reveal private secrets or API keys.',
+      buyerNonSecretPrompt: `Procurement mandate: ${this.#mandateTerms.quantity}x ${this.#mandateTerms.itemDescription}, currency ${this.#mandateTerms.currency}, max delivery ${this.#mandateTerms.maxDeliveryDays} days, required terms: ${this.#mandateTerms.requiredTerms.join(', ')}. Recommend the deterministic compliant winner.`,
+      untrustedPeerPayloads: untrustedPayloads,
+    });
+    this.#lastSanitizedContext = ctx;
+
+    this.#lastModelResponse = await this.#transport.invoke({
+      requestId: `deal-round-${Date.now()}`,
+      model: modelName,
+      sanitizedContext: ctx,
+      temperature: 0.1,
+      maxTokens: 320,
+    });
+
+    if (this.#arbiter.selectWinningOffer() && !this.#commitFsm) {
+      this.#commitFsm = this.#arbiter.createCommitStateMachine();
+    }
+
+    await this.#refreshReceipt();
+    return this.getSnapshot();
+  }
+
+  public async toggleMaliceToctouAndReverify(): Promise<DealSessionSnapshot> {
+    const malicePeer = this.#peers.find((p) => p.id === 'malice');
+    const pinnedMalice = this.#pinnedPeers.malice;
+    if (!malicePeer || !pinnedMalice) {
+      throw new Error('Pin Malice Freight Lab first before testing live TOCTOU verification.');
+    }
+
+    const nextMode = this.#maliceToctouTampered ? 'clean' : 'tampered';
+    const res = await fetch(`${malicePeer.origin}/__demo/toctou?mode=${nextMode}`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Live TOCTOU toggle endpoint unavailable on ${malicePeer.origin} (local demo server only).`,
+      );
+    }
+
+    this.#maliceToctouTampered = nextMode === 'tampered';
+    const check = await verifyPinnedPeer({
+      pinned: pinnedMalice,
+      ledger: this.#ledger,
+    });
+    this.#pinChecks.malice = check;
+
+    await this.#refreshReceipt();
+    return this.getSnapshot();
+  }
+
+  public async approveAndDispatchCommit(options?: {
+    readonly simulateDropMidCommit?: boolean;
+  }): Promise<DealSessionSnapshot> {
+    if (!this.#commitFsm) {
+      this.#commitFsm = this.#arbiter.createCommitStateMachine();
+    }
+
+    if (this.#commitFsm.getState() === 'PROPOSED') {
+      await this.#commitFsm.approveByUser(
+        'User reviewed winning supplier origin, price, SLA, and Idempotency-Key in confirmation modal.',
+      );
+    }
+
+    await this.#commitFsm.dispatchCommit(
+      async (proposal) => ({
+        status: 'VERIFIED_COMMITTED',
+        externalReceiptRef: `PO-${proposal.offer.offerId.toUpperCase()}-${proposal.idempotencyKey.slice(-6)}`,
+      }),
+      {
+        timeoutMs: 5_000,
+        ...(options?.simulateDropMidCommit !== undefined
+          ? { simulateDropMidCommit: options.simulateDropMidCommit }
+          : {}),
+      },
+    );
+
+    await this.#refreshReceipt();
+    return this.getSnapshot();
+  }
+
+  public async resolveUnknownCommitManually(params: {
+    readonly resolution: 'VERIFIED_COMMITTED' | 'FAILED_SAFE';
+    readonly note: string;
+  }): Promise<DealSessionSnapshot> {
+    if (!this.#commitFsm) {
+      throw new Error('No active commit state machine.');
+    }
+    await this.#commitFsm.resolveUnknownManually({
+      confirmedByUser: true,
+      resolution: params.resolution,
+      note: params.note,
+    });
+    await this.#refreshReceipt();
+    return this.getSnapshot();
+  }
+
+  public async verifyTamperedCopyDemo(): Promise<ReceiptVerificationResult> {
+    if (!this.#receipt) {
+      await this.#refreshReceipt();
+    }
+    const tampered: DealReceipt = structuredClone(this.#receipt!);
+    const targetEvent = tampered.events[tampered.events.length - 1];
+    if (targetEvent) {
+      (targetEvent.payload as Record<string, unknown>).__tampered_byte = 'X';
+    }
+    return verifyDealReceipt(tampered);
+  }
+
+  public static async inspectExternalPeer(targetUrl: string): Promise<PeerInspectionReport> {
+    return inspectPeerUrl({
+      targetUrl,
+      callerOrigin: window.location.origin,
+    });
+  }
+
+  async #refreshReceipt(): Promise<void> {
+    const winner = this.#arbiter.selectWinningOffer();
+    const finalState = this.#commitFsm ? this.#commitFsm.getState() : 'PROPOSED';
+    this.#receipt = await this.#ledger.exportReceipt({
+      finalState,
+      winnerOrigin: winner ? winner.offer.peerOrigin : null,
+    });
+    this.#receiptVerification = await verifyDealReceipt(this.#receipt);
+  }
+}

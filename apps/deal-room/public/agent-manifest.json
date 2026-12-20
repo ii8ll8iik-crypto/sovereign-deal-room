@@ -1,0 +1,108 @@
+{
+  "brand": "Sovereign Agentic Deal Room",
+  "spec_version": "0.3",
+  "networks": [
+    {
+      "name": "buyer_deal_room",
+      "front_man": "deal_coordinator",
+      "hocon": "./buyer_deal_room.network.json",
+      "description": "Zero-server sealed-bid negotiation arbiter with sly_data non-interference, SHA-256 TOCTOU pinning, BYOK Worker isolation, and signed ECDSA audit receipts.",
+      "tags": [
+        "sealed-bid",
+        "security",
+        "arbiter",
+        "sly-data",
+        "crypto-agile"
+      ],
+      "sample_queries": [
+        "Run a sealed-bid freight negotiation for 100 industrial sensors.",
+        "Verify peer SHA-256 pins and inspect supplier-malice defenses."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [
+    "http://127.0.0.1:8781",
+    "http://127.0.0.1:8782",
+    "http://127.0.0.1:8783"
+  ],
+  "peer_policy": {
+    "mode": "allowlist",
+    "deny_origins": [],
+    "note": "Only explicitly consented peer origins are contacted; raw sly_data and BYOK keys never cross site boundaries."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "buyer_deal_room",
+    "front_man": "deal_coordinator",
+    "available": false,
+    "reason": "Static zero-server browser bundle; executes completely client-side."
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "buyer_deal_room",
+        "front_man": "deal_coordinator",
+        "aliases": [
+          "buyer_deal_room",
+          "deal_coordinator"
+        ],
+        "url": "http://127.0.0.1:5173/buyer_deal_room"
+      }
+    ],
+    "imports": [
+      {
+        "network": "buyer_deal_room",
+        "reference": "supplier_alpha",
+        "callers": [
+          "deal_coordinator"
+        ],
+        "status": "linked",
+        "target": "http://127.0.0.1:8781/quote_negotiator"
+      },
+      {
+        "network": "buyer_deal_room",
+        "reference": "supplier_beta",
+        "callers": [
+          "deal_coordinator"
+        ],
+        "status": "linked",
+        "target": "http://127.0.0.1:8782/quote_negotiator"
+      },
+      {
+        "network": "buyer_deal_room",
+        "reference": "supplier_malice",
+        "callers": [
+          "deal_coordinator"
+        ],
+        "status": "linked",
+        "target": "http://127.0.0.1:8783/quote_negotiator"
+      }
+    ],
+    "site": "http://127.0.0.1:5173",
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": true,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "bridge": "./action-bridge.html",
+    "agentTools": [
+      "get_deal_room_state",
+      "commit_binding_order"
+    ]
+  }
+}

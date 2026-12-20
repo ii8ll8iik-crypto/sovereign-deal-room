@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "networks": {
+    "buyer_deal_room": {
+      "supplier_alpha": "http://127.0.0.1:8781/quote_negotiator",
+      "supplier_beta": "http://127.0.0.1:8782/quote_negotiator",
+      "supplier_malice": "http://127.0.0.1:8783/quote_negotiator"
+    }
+  }
+}

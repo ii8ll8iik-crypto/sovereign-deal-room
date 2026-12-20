@@ -15,7 +15,10 @@
     "build": "pnpm -r build",
     "verify:receipt": "node scripts/verify-receipt.mjs",
     "peers:build": "node scripts/build-peers.mjs",
-    "peers:serve": "node scripts/serve-peers.mjs"
+    "peers:serve": "node scripts/serve-peers.mjs",
+    "deal-room:artifacts": "node scripts/build-deal-room-artifacts.mjs",
+    "dev:peers": "node scripts/serve-peers.mjs",
+    "dev:app": "pnpm --filter @sovereign-web/deal-room dev"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
