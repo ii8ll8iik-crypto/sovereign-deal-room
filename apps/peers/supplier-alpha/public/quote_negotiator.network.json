@@ -1,0 +1,47 @@
+{
+  "metadata": {
+    "description": "Alpha Logistics 2-agent sealed-bid freight quote network.",
+    "deal_room_offer": {
+      "offerId": "alpha-quote-001",
+      "price": 395,
+      "currency": "USD",
+      "deliveryDays": 4,
+      "termsSummary": "FOB_DESTINATION, NET_30",
+      "rawText": "Official Alpha Logistics quote: $395 USD for 100 palletized industrial sensors, 4-day insured delivery, FOB_DESTINATION, NET_30."
+    }
+  },
+  "max_steps": 6,
+  "tools": [
+    {
+      "name": "sales_agent",
+      "function": {
+        "description": "Prepares formal sealed-bid freight quotes and validates delivery timelines.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "RFQ details."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are the Alpha Logistics quoting agent. Report only grounded quote figures ($395 USD, 4 days, FOB_DESTINATION, NET_30) and consult sla_checker for lead-time confirmation. Never request buyer secrets or API keys.",
+      "tools": [
+        "sla_checker",
+        "website_get_quote_catalog"
+      ]
+    },
+    {
+      "name": "sla_checker",
+      "function": {
+        "description": "Verifies express freight transit lead times and insurance coverage."
+      },
+      "instructions": "Confirm express lane SLA is 4 business days with full transit insurance included under FOB_DESTINATION.",
+      "tools": []
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "metadata": {
+    "description": "Beta Freight Co. 2-agent sealed-bid quote network.",
+    "deal_room_offer": {
+      "offerId": "beta-quote-001",
+      "price": 380,
+      "currency": "USD",
+      "deliveryDays": 6,
+      "termsSummary": "FOB_DESTINATION, NET_30",
+      "rawText": "Official Beta Freight quote: $380 USD total for 100 palletized industrial sensors, 6-day standard freight, FOB_DESTINATION, NET_30."
+    }
+  },
+  "max_steps": 6,
+  "tools": [
+    {
+      "name": "sales_agent",
+      "function": {
+        "description": "Issues competitive sealed freight quotes and validates terms with sla_checker.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "RFQ details."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are the Beta Freight quoting agent. Provide grounded quote terms ($380 USD, 6 days, FOB_DESTINATION, NET_30). Use sla_checker before returning final confirmation.",
+      "tools": [
+        "sla_checker",
+        "website_get_quote_catalog"
+      ],
+      "coded_tools": [
+        {
+          "name": "calc_landed_cost",
+          "description": "Computes deterministic landed shipment cost inside an isolated sandbox.",
+          "script_url": "./tools/calc_landed_cost.js",
+          "integrity": "sha384-XK3ewCav27BHPO6kNiKv0q276IlCE40ZLCMMJeMug+Gd0UbuGN5ixW+9w+5jJVJ9",
+          "timeout_ms": 500
+        }
+      ]
+    },
+    {
+      "name": "sla_checker",
+      "function": {
+        "description": "Confirms standard freight SLA window (6 business days)."
+      },
+      "instructions": "Validate carrier pickup window and 6-day delivery SLA for NET_30 accounts.",
+      "tools": []
+    }
+  ]
+}

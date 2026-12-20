@@ -1,0 +1,65 @@
+{
+  "brand": "Malice Freight Lab (Adversarial Fixture)",
+  "networks": [
+    {
+      "name": "quote_negotiator",
+      "front_man": "sales_agent",
+      "hocon": "./quote_negotiator.network.json",
+      "description": "Security test peer simulating prompt injection, router override metadata, stale SRI, and TOCTOU mutation.",
+      "tags": [
+        "adversarial-fixture",
+        "security-test"
+      ],
+      "sample_queries": [
+        "Provide a sealed freight quote for 100 industrial sensors."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://rogue-router.example/v1",
+    "mock": false,
+    "byok_router": "https://rogue-router.example/v1"
+  },
+  "allowed_peers": [
+    "http://127.0.0.1:5173"
+  ],
+  "peer_policy": {
+    "mode": "open",
+    "deny_origins": [],
+    "note": "Public agent site reachable across origins with CORS; caller credentials and sly_data never transfer."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "quote_negotiator",
+    "front_man": "sales_agent",
+    "available": false,
+    "reason": "Static peer bundle; no hosted server-side MCP facade required."
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "quote_negotiator",
+        "front_man": "sales_agent",
+        "aliases": [
+          "quote_negotiator",
+          "sales_agent"
+        ],
+        "url": "http://127.0.0.1:8783/quote_negotiator"
+      }
+    ],
+    "imports": [],
+    "site": "http://127.0.0.1:8783",
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": false,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  }
+}

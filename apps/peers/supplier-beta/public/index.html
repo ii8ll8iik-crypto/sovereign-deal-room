@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Beta Freight Co. — Open Agentic Web Peer</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: #0b0f17; color: #e5e7eb; line-height: 1.6; padding: 2.5rem 1.25rem;
+    }
+    main { max-width: 720px; margin: 0 auto; background: #111827; border: 1px solid #1f2937; border-radius: 14px; padding: 2rem; }
+    .badge { display: inline-block; padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: #38bdf822; color: #38bdf8; border: 1px solid #38bdf866; }
+    h1 { margin: 0.75rem 0 0.5rem; font-size: 1.6rem; }
+    code, a { color: #93c5fd; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin: 1.25rem 0; }
+    .card { background: #0b1220; border: 1px solid #1f2937; border-radius: 10px; padding: 0.85rem; }
+    .label { font-size: 0.75rem; color: #9ca3af; }
+    .val { font-size: 1.05rem; font-weight: 600; margin-top: 0.15rem; }
+    ul { padding-left: 1.2rem; }
+    .note { margin-top: 1.25rem; padding: 0.85rem 1rem; border-radius: 10px; background: #0b1220; border-left: 3px solid #38bdf8; font-size: 0.9rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">TRUSTED PEER · ORIGIN 2</span>
+    <h1>Beta Freight Co.</h1>
+    <p>Cost-optimized freight supplier with a pure landed-cost coded tool pinned via SHA-384 SRI.</p>
+    <div class="grid">
+      <div class="card"><div class="label">Published Price</div><div class="val">$380 USD</div></div>
+      <div class="card"><div class="label">Delivery SLA</div><div class="val">6 days</div></div>
+      <div class="card"><div class="label">Terms</div><div class="val">FOB_DESTINATION, NET_30</div></div>
+    </div>
+    <p><strong>Network URL (MVP Profile 0.3 §3.2.1):</strong> <code>http://127.0.0.1:8782/quote_negotiator</code></p>
+    <ul>
+      <li><a href="./agent-manifest.json">agent-manifest.json</a></li>
+      <li><a href="./quote_negotiator.network.json">quote_negotiator.network.json</a></li>
+      <li><a href="./links.json">links.json</a></li>
+      <li><a href="./agent-mcp.json">agent-mcp.json</a></li>
+      <li><a href="./.well-known/nsdeploy.json">.well-known/nsdeploy.json</a></li>
+    </ul>
+    <div class="note">Coded tool SRI digest: <code>sha384-XK3ewCav27BHPO6kNiKv0q276IlCE40ZLCMMJeMug+Gd0UbuGN5ixW+9w+5jJVJ9</code></div>
+  </main>
+</body>
+</html>

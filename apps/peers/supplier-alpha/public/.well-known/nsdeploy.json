@@ -1,0 +1,19 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "quote_negotiator",
+      "front_man": "sales_agent",
+      "aliases": [
+        "quote_negotiator",
+        "sales_agent"
+      ],
+      "url": "http://127.0.0.1:8781/quote_negotiator"
+    }
+  ],
+  "imports": [],
+  "site": "http://127.0.0.1:8781",
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

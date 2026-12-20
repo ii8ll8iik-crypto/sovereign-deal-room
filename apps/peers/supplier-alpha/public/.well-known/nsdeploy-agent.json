@@ -1,0 +1,8 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "site": "http://127.0.0.1:8781",
+  "network": "quote_negotiator",
+  "front_man": "sales_agent",
+  "available": false,
+  "reason": "Static Open Agentic Web peer bundle."
+}

@@ -13,7 +13,9 @@
     "test": "pnpm --filter @sovereign-web/core test",
     "bench:adversarial": "pnpm --filter @sovereign-web/core bench:adversarial",
     "build": "pnpm -r build",
-    "verify:receipt": "node scripts/verify-receipt.mjs"
+    "verify:receipt": "node scripts/verify-receipt.mjs",
+    "peers:build": "node scripts/build-peers.mjs",
+    "peers:serve": "node scripts/serve-peers.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

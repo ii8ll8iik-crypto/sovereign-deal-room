@@ -1,0 +1,68 @@
+{
+  "brand": "Beta Freight Co.",
+  "networks": [
+    {
+      "name": "quote_negotiator",
+      "front_man": "sales_agent",
+      "hocon": "./quote_negotiator.network.json",
+      "description": "Value-focused freight supplier publishing sealed bids and an SRI-pinned cost calculator.",
+      "tags": [
+        "trusted",
+        "lowest-cost",
+        "sri-pinned"
+      ],
+      "sample_queries": [
+        "Provide a sealed freight quote for 100 industrial sensors."
+      ]
+    }
+  ],
+  "allowed_peers": [
+    "http://127.0.0.1:5173"
+  ],
+  "peer_policy": {
+    "mode": "open",
+    "deny_origins": [],
+    "note": "Public agent site reachable across origins with CORS; caller credentials and sly_data never transfer."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "quote_negotiator",
+    "front_man": "sales_agent",
+    "available": false,
+    "reason": "Static peer bundle; no hosted server-side MCP facade required."
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "quote_negotiator",
+        "front_man": "sales_agent",
+        "aliases": [
+          "quote_negotiator",
+          "sales_agent"
+        ],
+        "url": "http://127.0.0.1:8782/quote_negotiator"
+      }
+    ],
+    "imports": [],
+    "site": "http://127.0.0.1:8782",
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": false,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "bridge": "./action-bridge.html",
+    "agentTools": [
+      "get_quote_catalog"
+    ]
+  }
+}
