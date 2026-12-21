@@ -121,6 +121,7 @@ export function MandateVaultPanel({
             <div className="ignition-housing w-full sm:w-auto">
               <motion.button
                 type="button"
+                data-agent-check="start"
                 onClick={onRequestStart}
                 disabled={busy}
                 whileTap={{ scale: 0.985, y: 1 }}

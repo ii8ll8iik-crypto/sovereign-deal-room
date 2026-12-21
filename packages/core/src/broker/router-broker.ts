@@ -172,7 +172,9 @@ export class CapabilityBrokerCore {
   readonly #fetchImpl: BrokerFetchLike;
 
   public constructor(options?: { readonly fetchImpl?: BrokerFetchLike }) {
-    this.#fetchImpl = options?.fetchImpl ?? globalThis.fetch;
+    this.#fetchImpl =
+      options?.fetchImpl ??
+      ((input, init) => globalThis.fetch(input, init));
   }
 
   public toJSON(): Record<string, unknown> {
@@ -304,12 +306,45 @@ export class CapabilityBrokerCore {
           messages: [
             { role: 'system', content: ctx.systemInstruction },
             { role: 'user', content: ctx.userContent },
-            ...(request.toolResults ?? []).map((tr) => ({
-              role: 'tool',
-              tool_call_id: tr.toolCallId,
-              name: tr.name,
-              content: tr.content,
-            })),
+            ...(request.conversation
+              ? request.conversation.map((m) => {
+                  if (m.role === 'assistant') {
+                    return {
+                      role: 'assistant',
+                      content: m.content ?? '',
+                      ...(m.toolCalls && m.toolCalls.length > 0
+                        ? {
+                            tool_calls: m.toolCalls.map((tc) => ({
+                              id: tc.id,
+                              type: 'function',
+                              function: {
+                                name: tc.name,
+                                arguments: tc.argumentsJson,
+                              },
+                            })),
+                          }
+                        : {}),
+                    };
+                  }
+                  if (m.role === 'tool') {
+                    return {
+                      role: 'tool',
+                      tool_call_id: m.toolCallId ?? '',
+                      name: m.name ?? '',
+                      content: m.content ?? '',
+                    };
+                  }
+                  return {
+                    role: 'user',
+                    content: m.content ?? '',
+                  };
+                })
+              : (request.toolResults ?? []).map((tr) => ({
+                  role: 'tool',
+                  tool_call_id: tr.toolCallId,
+                  name: tr.name,
+                  content: tr.content,
+                }))),
           ],
           ...(request.tools && request.tools.length > 0
             ? {

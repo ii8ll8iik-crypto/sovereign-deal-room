@@ -321,6 +321,13 @@ export function OneWayChamber3D({
 
   const [webglFailed, setWebglFailed] = useState(false);
 
+  // If WebGL is unavailable (e.g. headless browser without GPU), still allow clean unlock.
+  useEffect(() => {
+    if (!webglFailed || !unlocking) return;
+    onProgressRef.current?.(1);
+    onCompleteRef.current?.();
+  }, [webglFailed, unlocking]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -851,20 +858,16 @@ export function OneWayChamber3D({
         restStageScale = Math.min(1.0, Math.max(0.84, halfW / 4.25));
         mobileHeroScaleCap = 1.06;
         KEY_REST_POS.set(-2.52, FLOOR_Y + 0.06, 0.18);
-      } else if (isNarrowMobile) {
-        restStageX = 0;
-        // Tuck the vault cleanly into the lower viewport zone below mobile headline/CTA
-        const isShortPortrait = h < 720;
-        restStageY = isShortPortrait ? -1.62 : -1.48;
-        restStageScale = Math.min(0.66, Math.max(0.48, (halfW * 0.9) / 2.05));
-        mobileHeroScaleCap = Math.min(1.06, Math.max(restStageScale, (halfW * 0.84) / 1.44));
-        KEY_REST_POS.set(-1.52, FLOOR_Y + 0.08, 0.62);
       } else {
+        // Mobile & tablet live inside a dedicated unobstructed stage box below the CTA
+        restCamZ = BASE_CAM_Z;
+        const boxHalfH = Math.tan(THREE.MathUtils.degToRad(34 / 2)) * restCamZ;
+        const boxHalfW = boxHalfH * aspect;
         restStageX = 0;
-        restStageY = -1.06;
-        restStageScale = Math.min(0.72, Math.max(0.55, halfW / 2.7));
-        mobileHeroScaleCap = 1.06;
-        KEY_REST_POS.set(-1.85, FLOOR_Y + 0.06, 0.3);
+        restStageY = 0.04;
+        restStageScale = Math.min(0.86, Math.max(0.56, Math.min(boxHalfW / 2.25, boxHalfH / 1.92)));
+        mobileHeroScaleCap = Math.min(1.06, Math.max(restStageScale, (boxHalfW * 0.86) / 1.44));
+        KEY_REST_POS.set(-2.05, FLOOR_Y + 0.08, 0.45);
       }
 
       if (!unlockingRef.current) {
@@ -1258,7 +1261,7 @@ export function OneWayChamber3D({
       ref={containerRef}
       role="img"
       aria-label="Interactive Full-Viewport 3D Sovereign Vault with Stacked Swiss Gold Bullion and Stationary Key"
-      className="fixed inset-0 z-10 h-full w-full touch-none cursor-grab select-none active:cursor-grabbing"
+      className="h-full w-full touch-none cursor-grab select-none active:cursor-grabbing"
     />
   );
 }

@@ -42,6 +42,8 @@ export function AgentExecutionTrace({ snapshot }: AgentExecutionTraceProps) {
     mandateTerms,
     inferenceMode,
     lastModelResponse,
+    lastAssistantMessage,
+    lastRiskAuditorReply,
     maliceToctouTampered,
     peers,
   } = snapshot;
@@ -86,7 +88,13 @@ export function AgentExecutionTrace({ snapshot }: AgentExecutionTraceProps) {
   // Step 4 human rationale strictly matching SealedBidArbiter outcome
   let verdictSummary: string;
   let verdictTone: 'emerald' | 'amber' = 'emerald';
-  if (winner) {
+  if (evaluations.length === 0) {
+    verdictTone = 'amber';
+    verdictSummary =
+      groundedToolsInvoked.length > 0
+        ? `Coordinator inspected deal-room state (${groundedToolsInvoked.join(', ')}) with 0 bytes of your private budget exposed.`
+        : 'Waiting for supplier pinning consent before scoring cross-origin quotes.';
+  } else if (winner) {
     const winnerLabel = findPeerLabel(winner.offer.peerOrigin);
     const otherEligible = evaluations.filter(
       (e) => e.eligible && e.offer.peerOrigin !== winner.offer.peerOrigin,
@@ -167,9 +175,12 @@ export function AgentExecutionTrace({ snapshot }: AgentExecutionTraceProps) {
       actor: 'Verdict',
       badgeTone: verdictTone,
       icon: winner ? ShieldCheck : Sparkles,
-      title: winner
-        ? `Recommended winner: ${findPeerLabel(winner.offer.peerOrigin)}`
-        : 'Fail-closed verdict: no compliant winner',
+      title:
+        evaluations.length === 0
+          ? 'Coordinator turn completed'
+          : winner
+            ? `Recommended winner: ${findPeerLabel(winner.offer.peerOrigin)}`
+            : 'Fail-closed verdict: no compliant winner',
       detail: verdictSummary,
     },
   ];
@@ -304,6 +315,28 @@ export function AgentExecutionTrace({ snapshot }: AgentExecutionTraceProps) {
                 );
               })}
             </ol>
+
+            {/* Visible live coordinator / sub-agent reply text (renders completion markers cleanly in DOM) */}
+            {(lastAssistantMessage || lastRiskAuditorReply) && inferenceMode !== 'instant_live' && (
+              <div className="space-y-2.5 border-t border-white/[0.08] bg-black/30 px-5 py-4 sm:px-6">
+                {lastRiskAuditorReply && (
+                  <div className="obsidian-well rounded-xl p-3.5 text-xs leading-relaxed text-zinc-200">
+                    <div className="font-mono-code mb-1 text-[11px] font-medium text-emerald-300">
+                      risk_auditor
+                    </div>
+                    <p className="break-words whitespace-pre-wrap">{lastRiskAuditorReply}</p>
+                  </div>
+                )}
+                {lastAssistantMessage && (
+                  <div className="obsidian-well rounded-xl p-3.5 text-xs leading-relaxed text-zinc-100">
+                    <div className="font-mono-code mb-1 text-[11px] font-medium text-[#f0d8a8]">
+                      deal_coordinator
+                    </div>
+                    <p className="break-words whitespace-pre-wrap">{lastAssistantMessage}</p>
+                  </div>
+                )}
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

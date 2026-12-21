@@ -91,18 +91,29 @@ export function ModelSettingsDrawer({
     event.preventDefault();
     setError(null);
 
-    if (draftMode !== 'instant_live') {
-      if (!draftBaseUrl.trim()) {
+    const trimmedKey = draftKey.trim();
+    const effectiveMode: InferenceMode =
+      draftMode === 'instant_live' && trimmedKey.length > 0
+        ? 'mozilla_otari'
+        : draftMode;
+    const effectiveBaseUrl =
+      draftMode === 'instant_live' && trimmedKey.length > 0
+        ? OTARI_HOSTED_URL
+        : draftBaseUrl.trim() || OTARI_HOSTED_URL;
+    const effectiveModel = draftModel.trim() || OTARI_RECOMMENDED_MODEL;
+
+    if (effectiveMode !== 'instant_live') {
+      if (!effectiveBaseUrl) {
         setError('Please enter a valid router base URL.');
         return;
       }
-      if (!draftModel.trim()) {
+      if (!effectiveModel) {
         setError('Please enter a model identifier.');
         return;
       }
-      if (!draftKey.trim()) {
+      if (!trimmedKey) {
         setError(
-          `An API key is required for ${draftMode === 'mozilla_otari' ? 'Mozilla Otari' : 'BYOK Worker'}. Switch to Instant Live to run without a key.`,
+          `An API key is required for ${effectiveMode === 'mozilla_otari' ? 'Mozilla Otari' : 'BYOK Worker'}. Switch to Instant Live to run without a key.`,
         );
         return;
       }
@@ -110,10 +121,10 @@ export function ModelSettingsDrawer({
 
     try {
       await onApply({
-        mode: draftMode,
-        routerBaseUrl: draftBaseUrl.trim() || OTARI_HOSTED_URL,
-        model: draftModel.trim() || OTARI_RECOMMENDED_MODEL,
-        apiKey: draftMode === 'instant_live' ? '' : draftKey.trim(),
+        mode: effectiveMode,
+        routerBaseUrl: effectiveBaseUrl,
+        model: effectiveModel,
+        apiKey: effectiveMode === 'instant_live' ? '' : trimmedKey,
       });
       onClose();
     } catch (err) {
@@ -209,70 +220,83 @@ export function ModelSettingsDrawer({
                 })}
               </div>
 
-              {draftMode !== 'instant_live' && (
-                <div className="obsidian-well mt-4 space-y-3.5 rounded-2xl p-4">
-                  <div>
-                    <label
-                      htmlFor="sdr-router-url"
-                      className="block text-xs font-medium text-zinc-300"
-                    >
-                      Provider Base URL
-                    </label>
-                    <input
-                      id="sdr-router-url"
-                      type="url"
-                      value={draftBaseUrl}
-                      onChange={(e) => setDraftBaseUrl(e.target.value)}
-                      placeholder="https://api.otari.ai/api/v1"
-                      className="font-mono-code mt-1.5 w-full rounded-xl border border-white/12 bg-black/60 px-3.5 py-2.5 text-xs text-zinc-100 outline-none transition focus:border-[#e2c799]/50"
-                    />
-                  </div>
+              <div className="obsidian-well mt-4 space-y-3.5 rounded-2xl p-4">
+                {(draftMode !== 'instant_live' || draftKey.trim().length > 0) && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="sdr-router-url"
+                        className="block text-xs font-medium text-zinc-300"
+                      >
+                        Provider Base URL
+                      </label>
+                      <input
+                        id="sdr-router-url"
+                        type="url"
+                        value={draftBaseUrl}
+                        onChange={(e) => setDraftBaseUrl(e.target.value)}
+                        placeholder="https://api.otari.ai/api/v1"
+                        className="font-mono-code mt-1.5 w-full rounded-xl border border-white/12 bg-black/60 px-3.5 py-2.5 text-xs text-zinc-100 outline-none transition focus:border-[#e2c799]/50"
+                      />
+                    </div>
 
-                  <div>
-                    <label
-                      htmlFor="sdr-model-id"
-                      className="block text-xs font-medium text-zinc-300"
-                    >
-                      Model Identifier
-                    </label>
-                    <input
-                      id="sdr-model-id"
-                      type="text"
-                      value={draftModel}
-                      onChange={(e) => setDraftModel(e.target.value)}
-                      placeholder="alibaba/qwen3.8-flash"
-                      className="font-mono-code mt-1.5 w-full rounded-xl border border-white/12 bg-black/60 px-3.5 py-2.5 text-xs text-zinc-100 outline-none transition focus:border-[#e2c799]/50"
-                    />
-                  </div>
+                    <div>
+                      <label
+                        htmlFor="sdr-model-id"
+                        className="block text-xs font-medium text-zinc-300"
+                      >
+                        Model Identifier
+                      </label>
+                      <input
+                        id="sdr-model-id"
+                        type="text"
+                        value={draftModel}
+                        onChange={(e) => setDraftModel(e.target.value)}
+                        placeholder="alibaba/qwen3.8-flash"
+                        className="font-mono-code mt-1.5 w-full rounded-xl border border-white/12 bg-black/60 px-3.5 py-2.5 text-xs text-zinc-100 outline-none transition focus:border-[#e2c799]/50"
+                      />
+                    </div>
+                  </>
+                )}
 
-                  <div>
-                    <label
-                      htmlFor="sdr-api-key"
-                      className="block text-xs font-medium text-zinc-300"
-                    >
-                      API Key (Worker RAM Only)
-                    </label>
-                    <input
-                      id="sdr-api-key"
-                      type="password"
-                      autoComplete="off"
-                      value={draftKey}
-                      onChange={(e) => setDraftKey(e.target.value)}
-                      placeholder={draftMode === 'mozilla_otari' ? 'otari_...' : 'sk-...'}
-                      className="font-mono-code mt-1.5 w-full rounded-xl border border-white/12 bg-black/60 px-3.5 py-2.5 text-xs text-zinc-100 outline-none transition focus:border-[#e2c799]/50"
-                    />
-                  </div>
-
-                  <div className="flex items-start gap-2.5 rounded-xl border border-emerald-400/25 bg-emerald-400/10 p-3 text-xs leading-relaxed text-emerald-200">
-                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    <span>
-                      Delivered directly into the isolated Capability-Broker Web Worker. Never
-                      stored in localStorage or cookies, never included in prompts, and never sent
-                      to peer origins.
-                    </span>
-                  </div>
+                <div>
+                  <label
+                    htmlFor="sdr-api-key"
+                    className="block text-xs font-medium text-zinc-300"
+                  >
+                    {draftMode === 'instant_live'
+                      ? 'Optional API Key (switches to Mozilla Otari · Worker RAM)'
+                      : 'API Key (Worker RAM Only)'}
+                  </label>
+                  <input
+                    id="sdr-api-key"
+                    type="password"
+                    data-agent-check="key"
+                    autoComplete="off"
+                    value={draftKey}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setDraftKey(nextVal);
+                      if (draftMode === 'instant_live' && nextVal.trim().length > 0) {
+                        setDraftMode('mozilla_otari');
+                        setDraftBaseUrl(OTARI_HOSTED_URL);
+                        setDraftModel(OTARI_RECOMMENDED_MODEL);
+                      }
+                    }}
+                    placeholder={draftMode === 'byok_worker' ? 'sk-...' : 'otari_...'}
+                    className="font-mono-code mt-1.5 w-full rounded-xl border border-white/12 bg-black/60 px-3.5 py-2.5 text-xs text-zinc-100 outline-none transition focus:border-[#e2c799]/50"
+                  />
                 </div>
-              )}
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-emerald-400/25 bg-emerald-400/10 p-3 text-xs leading-relaxed text-emerald-200">
+                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    Delivered directly into the isolated Capability-Broker Web Worker. Never stored
+                    in localStorage or cookies, never included in prompts, and never sent to peer
+                    origins.
+                  </span>
+                </div>
+              </div>
 
               {error && (
                 <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
@@ -291,11 +315,12 @@ export function ModelSettingsDrawer({
                 </button>
                 <motion.button
                   type="submit"
+                  data-agent-check="key-save"
                   disabled={busy}
                   whileTap={{ scale: 0.98 }}
                   className="ignition-actuator min-h-[44px] w-full justify-center px-5 text-xs font-medium sm:w-auto"
                 >
-                  {busy ? 'Initializing Worker…' : 'Apply and restart'}
+                  {busy ? 'Initializing Worker…' : 'Save & Apply'}
                 </motion.button>
               </div>
             </form>

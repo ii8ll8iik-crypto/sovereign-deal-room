@@ -162,7 +162,7 @@ export function PeerInspectorWorkspace({
                   {report.resolutionMode}
                 </span>
               </div>
-              <div className="font-mono-code mt-2 break-all text-sm font-medium text-white">
+              <div className="font-mono-code mt-2 break-words text-[11px] leading-snug font-medium text-white sm:text-sm">
                 {report.origin ?? report.inputUrl}
               </div>
             </div>

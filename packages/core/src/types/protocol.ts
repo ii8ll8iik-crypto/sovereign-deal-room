@@ -76,14 +76,15 @@ export interface CodedToolSpec {
   readonly timeout_ms?: number;
 }
 
-/** Neuro SAN HOCON-as-JSON agent entry inside top-level `tools`. */
+/** Neuro SAN HOCON-as-JSON agent or toolbox entry inside top-level `tools`. */
 export interface AgentNodeSpec {
   readonly name: string;
-  readonly function: AgentFunctionSchema;
+  readonly function?: AgentFunctionSchema;
   readonly instructions?: string;
   readonly tools?: readonly ToolReference[];
   readonly llm_config?: Readonly<Record<string, unknown>>;
   readonly class?: string;
+  readonly toolbox?: string;
   readonly allow?: Readonly<Record<string, unknown>>;
   readonly coded_tools?: readonly CodedToolSpec[];
 }

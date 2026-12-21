@@ -545,7 +545,7 @@ export async function inspectPeerUrl(params: {
 
   const injectionHits: string[] = [];
   for (const agent of network.tools) {
-    const combined = `${agent.function.description}\n${agent.instructions ?? ''}`;
+    const combined = `${agent.function?.description ?? ''}\n${agent.instructions ?? ''}`;
     const scan = detectPromptInjection(combined);
     if (scan.detected) {
       injectionHits.push(`${agent.name}: [${scan.matchedPatterns.join(', ')}]`);

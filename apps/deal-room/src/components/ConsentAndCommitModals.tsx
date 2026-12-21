@@ -15,6 +15,8 @@ export interface CrossOriginConsentModalProps {
   readonly open: boolean;
   readonly peers: readonly PeerEndpointConfig[];
   readonly busy: boolean;
+  readonly purpose?: string;
+  readonly approveLabel?: string;
   readonly onCancel: () => void;
   readonly onApprove: () => Promise<void> | void;
 }
@@ -23,6 +25,8 @@ export function CrossOriginConsentModal({
   open,
   peers,
   busy,
+  purpose,
+  approveLabel,
   onCancel,
   onApprove,
 }: CrossOriginConsentModalProps) {
@@ -85,9 +89,15 @@ export function CrossOriginConsentModal({
             </div>
 
             <p className="mt-3 text-[13px] leading-relaxed text-zinc-300">
-              Your browser will fetch manifests and portable networks from the 3 origins below using{' '}
-              <code className="font-mono-code text-zinc-100">credentials: omit</code>, compute
-              raw-byte SHA-256 pins, and run coded tools inside an isolated Null-Origin SRI sandbox.
+              {purpose ?? (
+                <>
+                  Your browser will fetch manifests and portable networks from the {peers.length}{' '}
+                  origin{peers.length === 1 ? '' : 's'} below using{' '}
+                  <code className="font-mono-code text-zinc-100">credentials: omit</code>, compute
+                  raw-byte SHA-256 pins, and run coded tools inside an isolated Null-Origin SRI
+                  sandbox.
+                </>
+              )}
             </p>
 
             <ul className="mt-4 space-y-2">
@@ -134,7 +144,11 @@ export function CrossOriginConsentModal({
                 className="ignition-actuator min-h-[44px] w-full justify-center px-5 text-xs font-medium sm:w-auto"
               >
                 <ShieldCheck className="h-4 w-4 shrink-0 text-[#e2c799]" strokeWidth={1.85} />
-                <span>{busy ? 'Pinning & Scoring…' : 'Approve & Pin 3 Origins'}</span>
+                <span>
+                  {busy
+                    ? 'Pinning & Scoring…'
+                    : (approveLabel ?? 'Approve & Pin 3 Origins')}
+                </span>
               </motion.button>
             </div>
           </motion.div>
@@ -144,9 +158,16 @@ export function CrossOriginConsentModal({
   );
 }
 
+export interface PendingIrreversibleAction {
+  readonly toolName: string;
+  readonly destinationOrigin: string;
+  readonly args: Readonly<Record<string, unknown>>;
+}
+
 export interface IrreversibleCommitModalProps {
   readonly open: boolean;
   readonly winner: OfferEvaluationRecord | null;
+  readonly pendingAction?: PendingIrreversibleAction | null;
   readonly busy: boolean;
   readonly onCancel: () => void;
   readonly onConfirmCommit: (options: {
@@ -157,6 +178,7 @@ export interface IrreversibleCommitModalProps {
 export function IrreversibleCommitModal({
   open,
   winner,
+  pendingAction,
   busy,
   onCancel,
   onConfirmCommit,
@@ -173,9 +195,11 @@ export function IrreversibleCommitModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, busy, onCancel]);
 
+  const showModal = open && Boolean(winner || pendingAction);
+
   return (
     <AnimatePresence>
-      {open && winner && (
+      {showModal && (
         <div
           className="no-print fixed inset-0 z-50 flex items-center justify-center p-4"
           role="dialog"
@@ -222,44 +246,67 @@ export function IrreversibleCommitModal({
               </button>
             </div>
 
-            <dl className="obsidian-well font-mono-code mt-4 space-y-2.5 rounded-2xl p-4 text-xs">
-              <div className="flex flex-wrap justify-between gap-2">
-                <dt className="text-zinc-400">Selected Origin</dt>
-                <dd className="break-all font-medium text-zinc-100">{winner.offer.peerOrigin}</dd>
+            {winner ? (
+              <dl className="obsidian-well font-mono-code mt-4 space-y-2.5 rounded-2xl p-4 text-xs">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="text-zinc-400">Selected Origin</dt>
+                  <dd className="break-all font-medium text-zinc-100">{winner.offer.peerOrigin}</dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="text-zinc-400">Binding Price</dt>
+                  <dd className="font-semibold text-emerald-300">
+                    ${winner.offer.price} {winner.offer.currency}
+                  </dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="text-zinc-400">Delivery &amp; Terms</dt>
+                  <dd className="text-zinc-100">
+                    {winner.offer.deliveryDays}d · {winner.offer.termsSummary}
+                  </dd>
+                </div>
+              </dl>
+            ) : null}
+
+            {pendingAction ? (
+              <div className="obsidian-well font-mono-code mt-4 space-y-2 rounded-2xl p-4 text-xs">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="text-zinc-400">Action</span>
+                  <span className="font-medium text-amber-200">{pendingAction.toolName}</span>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="text-zinc-400">Destination</span>
+                  <span className="break-all text-zinc-100">{pendingAction.destinationOrigin}</span>
+                </div>
+                <div>
+                  <div className="text-zinc-400">Arguments</div>
+                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-black/50 p-2.5 text-[11px] text-zinc-100">
+                    {JSON.stringify(pendingAction.args, null, 2)}
+                  </pre>
+                </div>
               </div>
-              <div className="flex flex-wrap justify-between gap-2">
-                <dt className="text-zinc-400">Binding Price</dt>
-                <dd className="font-semibold text-emerald-300">
-                  ${winner.offer.price} {winner.offer.currency}
-                </dd>
-              </div>
-              <div className="flex flex-wrap justify-between gap-2">
-                <dt className="text-zinc-400">Delivery &amp; Terms</dt>
-                <dd className="text-zinc-100">
-                  {winner.offer.deliveryDays}d · {winner.offer.termsSummary}
-                </dd>
-              </div>
-            </dl>
+            ) : null}
 
             {/* In-Situ Chaos Toggle: Test UNKNOWN_OUTCOME fail-closed lock */}
-            <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-amber-400/28 bg-amber-400/10 p-3.5 text-xs text-amber-100">
-              <input
-                type="checkbox"
-                checked={simulateDrop}
-                onChange={(e) => setSimulateDrop(e.target.checked)}
-                className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400"
-              />
-              <div>
-                <div className="font-medium">
-                  Simulate Network Drop Mid-Commit (Test Fail-Closed Lock)
+            {winner && !pendingAction && (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-amber-400/28 bg-amber-400/10 p-3.5 text-xs text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={simulateDrop}
+                  onChange={(e) => setSimulateDrop(e.target.checked)}
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400"
+                />
+                <div>
+                  <div className="font-medium">
+                    Simulate Network Drop Mid-Commit (Test Fail-Closed Lock)
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-amber-200/90">
+                    Drops connectivity mid-dispatch to prove automatic retries stay mechanically
+                    locked in <code className="font-mono-code">UNKNOWN_OUTCOME</code> until manual
+                    Idempotency-Key verification.
+                  </p>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-amber-200/90">
-                  Drops connectivity mid-dispatch to prove automatic retries stay mechanically
-                  locked in <code className="font-mono-code">UNKNOWN_OUTCOME</code> until manual
-                  Idempotency-Key verification.
-                </p>
-              </div>
-            </label>
+              </label>
+            )}
 
             <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-end">
               <button
@@ -268,7 +315,7 @@ export function IrreversibleCommitModal({
                 disabled={busy}
                 className="btn-titanium min-h-[44px] w-full rounded-xl px-4 text-xs font-medium sm:w-auto"
               >
-                Abort
+                {pendingAction ? 'Cancel' : 'Abort'}
               </button>
               <motion.button
                 type="button"

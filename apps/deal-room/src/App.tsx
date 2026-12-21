@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
-import { AlertCircle, ArrowRight, Lock, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { AlertCircle, ArrowRight, Lock, ShieldCheck, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import type {
   PeerInspectionReport,
   ReceiptVerificationResult,
@@ -15,9 +15,11 @@ import {
   getStrategyDirective,
   type DealSessionSnapshot,
   type ModelConfigState,
+  type PeerEndpointConfig,
   type StrategyDirectiveId,
 } from './lib/deal-engine.js';
 import {
+  VAULT_AUDIO_CONFIG,
   playVaultCue,
   playVaultUnlockSound,
   preloadVaultAudio,
@@ -45,6 +47,7 @@ import {
   CrossOriginConsentModal,
   IrreversibleCommitModal,
   UnknownOutcomeBanner,
+  type PendingIrreversibleAction,
 } from './components/ConsentAndCommitModals.js';
 import { ClearinghouseDossier } from './components/ClearinghouseDossier.js';
 import { PeerInspectorWorkspace } from './components/PeerInspectorWorkspace.js';
@@ -78,7 +81,15 @@ export function App() {
 
   const [modelDrawerOpen, setModelDrawerOpen] = useState<boolean>(false);
   const [consentModalOpen, setConsentModalOpen] = useState<boolean>(false);
+  const [consentPeersOverride, setConsentPeersOverride] =
+    useState<readonly PeerEndpointConfig[] | null>(null);
+  const [consentPurposeOverride, setConsentPurposeOverride] = useState<string | undefined>(
+    undefined,
+  );
+  const [consentApproveLabel, setConsentApproveLabel] = useState<string | undefined>(undefined);
   const [commitModalOpen, setCommitModalOpen] = useState<boolean>(false);
+  const [pendingCommitAction, setPendingCommitAction] =
+    useState<PendingIrreversibleAction | null>(null);
   const [tamperedDemoResult, setTamperedDemoResult] =
     useState<ReceiptVerificationResult | null>(null);
 
@@ -87,6 +98,12 @@ export function App() {
   const [inspectorError, setInspectorError] = useState<string | null>(null);
 
   const controllerRef = useRef<DealRoomController | null>(null);
+  const viewRef = useRef<StageView>('vault_gate');
+  viewRef.current = view;
+  const workspaceReadyResolversRef = useRef<Array<() => void>>([]);
+  const consentResolverRef = useRef<((allowed: boolean) => void) | null>(null);
+  const commitResolverRef = useRef<((allowed: boolean) => void) | null>(null);
+  const liveRunActiveRef = useRef(false);
 
   // Bootstrap zero-network session quietly in local RAM
   const initSession = useCallback(
@@ -142,6 +159,84 @@ export function App() {
     };
   }, [initSession]);
 
+  const waitForWorkspaceReady = useCallback((): Promise<void> => {
+    if (viewRef.current === 'workspace') return Promise.resolve();
+    return new Promise((resolve) => {
+      workspaceReadyResolversRef.current.push(resolve);
+    });
+  }, []);
+
+  const requestInteractivePartnerConsent = useCallback(
+    async (peer: PeerEndpointConfig): Promise<boolean> => {
+      await waitForWorkspaceReady();
+      return new Promise((resolve) => {
+        consentResolverRef.current = resolve;
+        setConsentPeersOverride([peer]);
+        setConsentPurposeOverride(
+          `The deal_coordinator agent requests permission to contact partner "${peer.label}" (${peer.origin}) to fetch its signed manifest and sealed freight quote. Zero secret budget bytes or API keys will be sent.`,
+        );
+        setConsentApproveLabel('Allow');
+        setConsentModalOpen(true);
+      });
+    },
+    [waitForWorkspaceReady],
+  );
+
+  const requestInteractiveCommitApproval = useCallback(
+    async (args: Readonly<Record<string, unknown>>): Promise<boolean> => {
+      await waitForWorkspaceReady();
+      return new Promise((resolve) => {
+        commitResolverRef.current = resolve;
+        setPendingCommitAction({
+          toolName: 'website_commit_binding_order',
+          destinationOrigin: window.location.origin,
+          args,
+        });
+        setCommitModalOpen(true);
+      });
+    },
+    [waitForWorkspaceReady],
+  );
+
+  const startLiveWorkerRound = useCallback(
+    async (overrideController?: DealRoomController, overrideModel?: string) => {
+      if (liveRunActiveRef.current) return;
+      liveRunActiveRef.current = true;
+      setBusy(true);
+      setErrorBanner(null);
+      setTamperedDemoResult(null);
+      try {
+        let controller = overrideController ?? controllerRef.current;
+        if (!controller || appliedCeiling !== secretCeiling || appliedStrategyId !== strategyId) {
+          controller = await initSession(secretCeiling, modelConfig, strategyId);
+        }
+        const nextSnapshot = await controller.runLiveAgentNetworkRound({
+          modelName: overrideModel ?? modelConfig.model,
+          onSnapshot: (snap) => setSnapshot(snap),
+          requestPartnerConsent: requestInteractivePartnerConsent,
+          requestCommitApproval: requestInteractiveCommitApproval,
+        });
+        setSnapshot(nextSnapshot);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorBanner(msg);
+      } finally {
+        liveRunActiveRef.current = false;
+        setBusy(false);
+      }
+    },
+    [
+      appliedCeiling,
+      appliedStrategyId,
+      initSession,
+      modelConfig,
+      requestInteractiveCommitApproval,
+      requestInteractivePartnerConsent,
+      secretCeiling,
+      strategyId,
+    ],
+  );
+
   // 3D Vault Gate transitions
   const handleTriggerUnlock = () => {
     if (unlocking) return;
@@ -149,6 +244,11 @@ export function App() {
     if (soundEnabled) playVaultUnlockSound();
     unlockActiveRef.current = true;
     setUnlocking(true);
+    // In live BYOK/Otari mode (e.g. after entering a key), start immediately so the first
+    // model request leaves well inside the 15s conformance budget while the vault opens.
+    if (modelConfig.mode !== 'instant_live') {
+      void startLiveWorkerRound();
+    }
   };
 
   const handleUnlockCue = useCallback((cue: VaultAudioCue) => {
@@ -182,6 +282,9 @@ export function App() {
   useEffect(() => {
     if (view !== 'workspace') return;
     setUnlocking(false);
+
+    const pending = workspaceReadyResolversRef.current.splice(0);
+    for (const resolve of pending) resolve();
 
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
@@ -272,6 +375,23 @@ export function App() {
   };
 
   const handleApproveAndRunRound = async () => {
+    if (consentResolverRef.current) {
+      const resolve = consentResolverRef.current;
+      consentResolverRef.current = null;
+      setConsentModalOpen(false);
+      setConsentPeersOverride(null);
+      setConsentPurposeOverride(undefined);
+      setConsentApproveLabel(undefined);
+      resolve(true);
+      return;
+    }
+
+    if (modelConfig.mode !== 'instant_live') {
+      setConsentModalOpen(false);
+      await startLiveWorkerRound();
+      return;
+    }
+
     setBusy(true);
     setErrorBanner(null);
     setTamperedDemoResult(null);
@@ -301,6 +421,20 @@ export function App() {
     }
   };
 
+  const handleCancelConsentModal = () => {
+    if (consentResolverRef.current) {
+      const resolve = consentResolverRef.current;
+      consentResolverRef.current = null;
+      setConsentModalOpen(false);
+      setConsentPeersOverride(null);
+      setConsentPurposeOverride(undefined);
+      setConsentApproveLabel(undefined);
+      resolve(false);
+      return;
+    }
+    setConsentModalOpen(false);
+  };
+
   const handleToggleMaliceToctou = async () => {
     const controller = controllerRef.current;
     if (!controller) return;
@@ -325,6 +459,14 @@ export function App() {
   };
 
   const handleConfirmCommit = async (options: { readonly simulateDropMidCommit: boolean }) => {
+    if (commitResolverRef.current) {
+      const resolve = commitResolverRef.current;
+      commitResolverRef.current = null;
+      setCommitModalOpen(false);
+      setPendingCommitAction(null);
+      resolve(true);
+      return;
+    }
     const controller = controllerRef.current;
     if (!controller) return;
     setBusy(true);
@@ -349,6 +491,18 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleCancelCommitModal = () => {
+    if (commitResolverRef.current) {
+      const resolve = commitResolverRef.current;
+      commitResolverRef.current = null;
+      setCommitModalOpen(false);
+      setPendingCommitAction(null);
+      resolve(false);
+      return;
+    }
+    setCommitModalOpen(false);
   };
 
   const handleResolveUnknownOutcome = async (
@@ -408,6 +562,10 @@ export function App() {
   };
 
   const hasEvaluatedRound = Boolean(snapshot && snapshot.evaluations.length > 0);
+  const showAgentTrace = Boolean(
+    hasEvaluatedRound || snapshot?.lastModelResponse || snapshot?.lastAssistantMessage,
+  );
+  const audioAvailable = VAULT_AUDIO_CONFIG.mode !== 'off';
   const peers = snapshot?.peers ?? getDefaultPeers();
 
   return (
@@ -448,28 +606,11 @@ export function App() {
             <div aria-hidden="true" className="hero-film-grain absolute inset-0" />
             <div aria-hidden="true" className="hero-horizon-arc" />
 
-            {/* Unclipped Full-Viewport 3D Vault Stage (code-split chunk) */}
-            <Suspense
-              fallback={
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none fixed inset-0 z-10 bg-[#050507]"
-                />
-              }
-            >
-              <OneWayChamber3D
-                armed={armed}
-                unlocking={unlocking}
-                onUnlockProgress={handleUnlockProgress}
-                onUnlockCue={handleUnlockCue}
-                onUnlockComplete={handleUnlockComplete}
-              />
-            </Suspense>
-
+            {/* Desktop full-viewport 3D stage; on mobile/tablet rendered in its own non-overlapping flex slot */}
             <motion.header
               animate={{ opacity: unlocking ? 0 : 1, y: unlocking ? -12 : 0 }}
               transition={{ duration: 0.55 }}
-              className="safe-top pointer-events-none relative z-20 mx-auto flex w-full max-w-7xl items-center justify-between gap-2 px-5 sm:px-8 sm:pt-8"
+              className="safe-top pointer-events-none relative z-30 mx-auto flex w-full max-w-7xl items-center justify-between gap-2 px-5 sm:px-8 sm:pt-8"
             >
               <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e2c799]/25 bg-white/[0.03] sm:h-8 sm:w-8">
@@ -481,24 +622,36 @@ export function App() {
               </div>
 
               <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+                {audioAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !soundEnabled;
+                      setVaultAudioMuted(!next);
+                      setSoundEnabled(next);
+                      if (next) warmUpVaultAudio();
+                    }}
+                    title={soundEnabled ? 'Mute vault mechanics' : 'Enable vault mechanics sound'}
+                    aria-label={soundEnabled ? 'Mute vault mechanics' : 'Enable vault mechanics sound'}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-zinc-300 transition hover:border-[#e2c799]/40 hover:text-[#e2c799] sm:h-8 sm:w-8"
+                  >
+                    {soundEnabled ? (
+                      <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = !soundEnabled;
-                    setVaultAudioMuted(!next);
-                    setSoundEnabled(next);
-                    if (next) warmUpVaultAudio();
-                  }}
-                  title={soundEnabled ? 'Mute vault mechanics' : 'Enable vault mechanics sound'}
-                  aria-label={soundEnabled ? 'Mute vault mechanics' : 'Enable vault mechanics sound'}
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-zinc-300 transition hover:border-[#e2c799]/40 hover:text-[#e2c799] sm:h-8 sm:w-8"
+                  onClick={() => setModelDrawerOpen(true)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-zinc-200 transition hover:border-[#e2c799]/45 hover:text-[#f0d8a8]"
                 >
-                  {soundEnabled ? (
-                    <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  )}
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#e2c799]" strokeWidth={1.75} />
+                  <span>Model &amp; API Key</span>
                 </button>
+
                 <div className="font-mono-code hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 sm:inline-flex">
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
                   <span>OAW 0.3 · Zero-Server</span>
@@ -506,32 +659,33 @@ export function App() {
               </div>
             </motion.header>
 
-            <div className="safe-bottom pointer-events-none relative z-20 mx-auto grid w-full max-w-7xl items-start gap-8 px-5 pt-6 pb-[300px] sm:px-8 sm:pt-10 sm:pb-[360px] lg:my-auto lg:grid-cols-12 lg:items-center lg:gap-4 lg:py-0">
+            <div className="pointer-events-none relative z-20 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between px-5 pt-5 sm:px-8 sm:pt-8 lg:my-auto lg:grid lg:grid-cols-12 lg:items-center lg:gap-4 lg:py-0">
               <motion.div
                 animate={{ opacity: unlocking ? 0 : 1, x: unlocking ? -28 : 0 }}
                 transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-                className="lg:col-span-5"
+                className="relative z-20 lg:col-span-5"
               >
-                <div className="font-mono-code mb-3.5 inline-flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-[#e2c799]/90 sm:mb-5">
+                <div className="font-mono-code mb-3 inline-flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-[#e2c799]/90 sm:mb-5">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#e2c799]" />
                   <span>One-Way Cryptographic Vault</span>
                 </div>
 
-                <h1 className="font-display text-luxury-gradient text-[2.5rem] leading-[1.04] font-normal tracking-[-0.02em] sm:text-[3.85rem] lg:text-[4.55rem]">
+                <h1 className="font-display text-luxury-gradient text-[2.35rem] leading-[1.04] font-normal tracking-[-0.02em] sm:text-[3.75rem] lg:text-[4.55rem]">
                   Sealed deals.
                   <br />
                   <span className="text-champagne-gradient italic">Sovereign</span> memory.
                 </h1>
 
-                <p className="mt-4 max-w-md text-[14px] leading-[1.62] text-zinc-300 sm:mt-5 sm:text-[15px] sm:leading-[1.68]">
+                <p className="mt-3.5 max-w-md text-[14px] leading-[1.6] text-zinc-300 sm:mt-5 sm:text-[15px] sm:leading-[1.68]">
                   Compare live cross-origin quotes inside your browser while your price ceiling,
                   API keys, and ECDSA keys never leave local memory.
                 </p>
 
-                <div className="mt-6 sm:mt-9">
+                <div className="mt-5 sm:mt-8 lg:mt-9">
                   <div className="ignition-housing pointer-events-auto inline-block w-full sm:w-auto">
                     <motion.button
                       type="button"
+                      data-agent-check="start"
                       onClick={handleTriggerUnlock}
                       onPointerEnter={() => { if (soundEnabled) warmUpVaultAudio(); setArmed(true); }}
                       onPointerLeave={() => setArmed(false)}
@@ -540,7 +694,7 @@ export function App() {
                       disabled={unlocking}
                       whileTap={{ scale: 0.985, y: 1 }}
                       transition={{ type: 'spring', stiffness: 460, damping: 28 }}
-                      className="ignition-actuator min-h-[52px] w-full px-5 py-3.5 text-left sm:min-w-[300px] sm:px-6 sm:py-4"
+                      className="ignition-actuator min-h-[50px] w-full px-5 py-3 text-left sm:min-w-[300px] sm:px-6 sm:py-4"
                     >
                       <span className="flex items-center gap-3.5">
                         <span
@@ -572,21 +726,22 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="font-mono-code mt-7 grid max-w-md grid-cols-3 gap-3 border-t border-white/[0.12] pt-5 sm:mt-10 sm:gap-5 sm:pt-6">
+                {/* Desktop Stats Strip (lives cleanly inside left column on lg+) */}
+                <div className="font-mono-code mt-10 hidden max-w-md grid-cols-3 gap-5 border-t border-white/[0.12] pt-6 lg:grid">
                   <div>
-                    <div className="text-[14px] font-semibold tracking-tight text-[#e6cb96] sm:text-[15px]">
+                    <div className="text-[15px] font-semibold tracking-tight text-[#e6cb96]">
                       0 Bytes
                     </div>
                     <div className="mt-0.5 text-xs text-zinc-300">in AI prompts</div>
                   </div>
                   <div>
-                    <div className="text-[14px] font-semibold tracking-tight text-emerald-400 sm:text-[15px]">
+                    <div className="text-[15px] font-semibold tracking-tight text-emerald-400">
                       64-Hex
                     </div>
                     <div className="mt-0.5 text-xs text-zinc-300">SHA-256 Pin</div>
                   </div>
                   <div>
-                    <div className="text-[14px] font-semibold tracking-tight text-zinc-100 sm:text-[15px]">
+                    <div className="text-[15px] font-semibold tracking-tight text-zinc-100">
                       ECDSA
                     </div>
                     <div className="mt-0.5 text-xs text-zinc-300">Signed Proof</div>
@@ -595,6 +750,58 @@ export function App() {
               </motion.div>
 
               <div aria-hidden="true" className="hidden lg:col-span-7 lg:block" />
+
+              {/* Mobile/Tablet Dedicated Unobstructed 3D Vault Stage (code-split chunk) */}
+              <div
+                className={
+                  unlocking
+                    ? 'pointer-events-auto fixed inset-0 z-40 h-full w-full'
+                    : 'pointer-events-auto relative my-3 h-[280px] w-full shrink-0 sm:my-4 sm:h-[340px] lg:fixed lg:inset-0 lg:z-0 lg:my-0 lg:h-full'
+                }
+              >
+                <Suspense
+                  fallback={
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none h-full w-full bg-[#050507]"
+                    />
+                  }
+                >
+                  <OneWayChamber3D
+                    armed={armed}
+                    unlocking={unlocking}
+                    onUnlockProgress={handleUnlockProgress}
+                    onUnlockCue={handleUnlockCue}
+                    onUnlockComplete={handleUnlockComplete}
+                  />
+                </Suspense>
+              </div>
+
+              {/* Mobile/Tablet Stats Strip cleanly BELOW the 3D Vault Stage (zero overlap) */}
+              <motion.div
+                animate={{ opacity: unlocking ? 0 : 1 }}
+                transition={{ duration: 0.45 }}
+                className="safe-bottom font-mono-code relative z-20 grid w-full grid-cols-3 gap-3 border-t border-white/[0.12] pt-4 lg:hidden"
+              >
+                <div>
+                  <div className="text-[14px] font-semibold tracking-tight text-[#e6cb96]">
+                    0 Bytes
+                  </div>
+                  <div className="mt-0.5 text-xs text-zinc-300">in AI prompts</div>
+                </div>
+                <div>
+                  <div className="text-[14px] font-semibold tracking-tight text-emerald-400">
+                    64-Hex
+                  </div>
+                  <div className="mt-0.5 text-xs text-zinc-300">SHA-256 Pin</div>
+                </div>
+                <div>
+                  <div className="text-[14px] font-semibold tracking-tight text-zinc-100">
+                    ECDSA
+                  </div>
+                  <div className="mt-0.5 text-xs text-zinc-300">Signed Proof</div>
+                </div>
+              </motion.div>
             </div>
           </motion.section>
         ) : (
@@ -673,7 +880,13 @@ export function App() {
                       perspective={perspective}
                       hasEvaluatedRound={hasEvaluatedRound}
                       busy={busy}
-                      onRequestStart={() => setConsentModalOpen(true)}
+                      onRequestStart={() => {
+                        if (modelConfig.mode !== 'instant_live') {
+                          void startLiveWorkerRound();
+                        } else {
+                          setConsentModalOpen(true);
+                        }
+                      }}
                       onOpenCommitModal={() => setCommitModalOpen(true)}
                       onResetSession={handleResetSession}
                     />
@@ -686,7 +899,7 @@ export function App() {
                       />
                     )}
 
-                    {hasEvaluatedRound && <AgentExecutionTrace snapshot={snapshot} />}
+                    {showAgentTrace && <AgentExecutionTrace snapshot={snapshot} />}
 
                     <PeerOffersArena
                       snapshot={snapshot}
@@ -742,17 +955,20 @@ export function App() {
 
       <CrossOriginConsentModal
         open={consentModalOpen}
-        peers={peers}
+        peers={consentPeersOverride ?? peers}
         busy={busy}
-        onCancel={() => setConsentModalOpen(false)}
+        {...(consentPurposeOverride ? { purpose: consentPurposeOverride } : {})}
+        {...(consentApproveLabel ? { approveLabel: consentApproveLabel } : {})}
+        onCancel={handleCancelConsentModal}
         onApprove={handleApproveAndRunRound}
       />
 
       <IrreversibleCommitModal
         open={commitModalOpen}
-        winner={snapshot?.winner ?? null}
+        winner={pendingCommitAction ? null : (snapshot?.winner ?? null)}
+        pendingAction={pendingCommitAction}
         busy={busy}
-        onCancel={() => setCommitModalOpen(false)}
+        onCancel={handleCancelCommitModal}
         onConfirmCommit={handleConfirmCommit}
       />
     </div>

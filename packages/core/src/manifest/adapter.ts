@@ -91,20 +91,27 @@ const CodedToolSpecSchema = z.object({
   timeout_ms: z.number().int().positive().optional(),
 });
 
-const AgentNodeSchema = z.object({
-  name: z.string().min(1),
-  function: z.object({
-    description: z.string().min(1),
-    parameters: z.record(z.string(), z.unknown()).optional(),
-    returns: z.record(z.string(), z.unknown()).optional(),
-  }),
-  instructions: z.string().optional(),
-  tools: z.array(z.union([z.string(), McpToolDescriptorSchema])).optional(),
-  llm_config: z.record(z.string(), z.unknown()).optional(),
-  class: z.string().optional(),
-  allow: z.record(z.string(), z.unknown()).optional(),
-  coded_tools: z.array(CodedToolSpecSchema).optional(),
-});
+const AgentNodeSchema = z
+  .object({
+    name: z.string().min(1),
+    function: z
+      .object({
+        description: z.string().min(1),
+        parameters: z.record(z.string(), z.unknown()).optional(),
+        returns: z.record(z.string(), z.unknown()).optional(),
+      })
+      .optional(),
+    instructions: z.string().optional(),
+    tools: z.array(z.union([z.string(), McpToolDescriptorSchema])).optional(),
+    llm_config: z.record(z.string(), z.unknown()).optional(),
+    class: z.string().optional(),
+    toolbox: z.string().min(1).optional(),
+    allow: z.record(z.string(), z.unknown()).optional(),
+    coded_tools: z.array(CodedToolSpecSchema).optional(),
+  })
+  .refine((node) => Boolean(node.toolbox || node.function), {
+    message: 'Agent entries must define function.description unless declared as a toolbox tool.',
+  });
 
 const NetworkDefinitionSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),

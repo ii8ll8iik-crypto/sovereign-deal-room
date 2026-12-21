@@ -32,9 +32,18 @@ export interface BrokerToolResultMessage {
   readonly content: string;
 }
 
+export interface BrokerConversationMessage {
+  readonly role: 'assistant' | 'user' | 'tool';
+  readonly content: string | null;
+  readonly toolCalls?: readonly BrokerToolCall[];
+  readonly toolCallId?: string;
+  readonly name?: string;
+}
+
 export interface GroundedBrokerInvokeRequest extends BrokerInvokeRequest {
   readonly tools?: readonly BrokerToolDefinition[];
   readonly toolResults?: readonly BrokerToolResultMessage[];
+  readonly conversation?: readonly BrokerConversationMessage[];
 }
 
 export interface GroundedBrokerInvokeResponse extends BrokerInvokeResponse {

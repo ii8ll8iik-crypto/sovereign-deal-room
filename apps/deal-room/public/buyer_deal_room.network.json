@@ -72,6 +72,14 @@
       "tools": [
         "website_get_deal_room_state"
       ]
+    },
+    {
+      "name": "website_get_deal_room_state",
+      "toolbox": "website_get_deal_room_state"
+    },
+    {
+      "name": "website_commit_binding_order",
+      "toolbox": "website_commit_binding_order"
     }
   ]
 }
