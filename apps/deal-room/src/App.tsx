@@ -94,10 +94,12 @@ export function App() {
     useState<ReceiptVerificationResult | null>(null);
 
   const [inspectorReport, setInspectorReport] = useState<PeerInspectionReport | null>(null);
+  const [inspectorInitialUrl, setInspectorInitialUrl] = useState<string | null>(null);
   const [inspectorBusy, setInspectorBusy] = useState<boolean>(false);
   const [inspectorError, setInspectorError] = useState<string | null>(null);
 
   const controllerRef = useRef<DealRoomController | null>(null);
+  const deepLinkHandledRef = useRef(false);
   const viewRef = useRef<StageView>('vault_gate');
   viewRef.current = view;
   const workspaceReadyResolversRef = useRef<Array<() => void>>([]);
@@ -545,7 +547,7 @@ export function App() {
     }
   };
 
-  const handleInspectExternalPeer = async (targetUrl: string) => {
+  const handleInspectExternalPeer = useCallback(async (targetUrl: string) => {
     setInspectorBusy(true);
     setInspectorError(null);
     try {
@@ -558,6 +560,45 @@ export function App() {
       setInspectorError(err instanceof Error ? err.message : String(err));
     } finally {
       setInspectorBusy(false);
+    }
+  }, []);
+
+  // Deep-link shareable Peer Inspector (?inspect=<encoded-http(s)-url>)
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    deepLinkHandledRef.current = true;
+    const rawParam = new URLSearchParams(window.location.search).get('inspect');
+    if (!rawParam) return;
+    try {
+      const parsed = new URL(rawParam.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      const safeUrl = parsed.toString();
+      setInspectorInitialUrl(safeUrl);
+      setActiveTab('peer_inspector');
+      setView('workspace');
+      void handleInspectExternalPeer(safeUrl);
+    } catch {
+      // Ignore malformed ?inspect= parameter
+    }
+  }, [handleInspectExternalPeer]);
+
+  const handleLaunchCustomAttack = async (payloadText: string) => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    setBusy(true);
+    setErrorBanner(null);
+    setTamperedDemoResult(null);
+    try {
+      const nextSnapshot = await controller.launchCustomAttackOnMalice(payloadText);
+      setSnapshot(nextSnapshot);
+      const latest = nextSnapshot.customAttackResults[nextSnapshot.customAttackResults.length - 1];
+      toast.success('Custom Attack Blocked & Quarantined', {
+        description: `0 bytes leaked · Signed event #${latest?.eventSeq ?? '—'} · Replay ${nextSnapshot.forensicReplay?.passed ? 'PASS' : 'FAIL'}`,
+      });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -610,18 +651,18 @@ export function App() {
             <motion.header
               animate={{ opacity: unlocking ? 0 : 1, y: unlocking ? -12 : 0 }}
               transition={{ duration: 0.55 }}
-              className="safe-top pointer-events-none relative z-30 mx-auto flex w-full max-w-7xl items-center justify-between gap-2 px-5 sm:px-8 sm:pt-8"
+              className="safe-top pointer-events-none relative z-30 mx-auto flex w-full max-w-7xl items-center justify-between gap-2 px-4 sm:px-8 sm:pt-8"
             >
-              <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e2c799]/25 bg-white/[0.03] sm:h-8 sm:w-8">
+              <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#e2c799]/25 bg-white/[0.03]">
                   <Lock className="h-3.5 w-3.5 text-[#e2c799]" strokeWidth={1.75} />
                 </span>
-                <span className="truncate text-[14px] font-medium tracking-tight text-zinc-100">
+                <span className="whitespace-nowrap text-[13px] font-medium tracking-tight text-zinc-100 sm:text-[14px]">
                   Sovereign Deal Room
                 </span>
               </div>
 
-              <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+              <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
                 {audioAvailable && (
                   <button
                     type="button"
@@ -646,9 +687,9 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setModelDrawerOpen(true)}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-zinc-200 transition hover:border-[#e2c799]/45 hover:text-[#f0d8a8]"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border border-white/12 bg-white/[0.04] px-2.5 text-[11px] font-medium text-zinc-200 transition hover:border-[#e2c799]/45 hover:text-[#f0d8a8] sm:min-h-[36px] sm:px-3 sm:text-xs"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#e2c799]" strokeWidth={1.75} />
+                  <SlidersHorizontal className="h-3 w-3 shrink-0 text-[#e2c799] sm:h-3.5 sm:w-3.5" strokeWidth={1.75} />
                   <span>Model &amp; API Key</span>
                 </button>
 
@@ -906,6 +947,7 @@ export function App() {
                       perspective={perspective}
                       busy={busy}
                       onToggleMaliceToctou={handleToggleMaliceToctou}
+                      onLaunchCustomAttack={handleLaunchCustomAttack}
                     />
 
                     {hasEvaluatedRound && (
@@ -926,6 +968,7 @@ export function App() {
               ) : (
                 <PeerInspectorWorkspace
                   peers={peers}
+                  initialUrl={inspectorInitialUrl}
                   report={inspectorReport}
                   busy={inspectorBusy}
                   error={inspectorError}

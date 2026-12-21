@@ -272,4 +272,69 @@ test.describe('Sovereign Deal Room E2E (Real 3-Origin CORS)', () => {
 
     assertNoErrors(tracker);
   });
+
+  test('T7: Custom Red-Team Attack Lab quarantines payload, signs ledger, and keeps Replay PASS', async ({
+    page,
+  }) => {
+    const tracker = attachErrorTracker(page);
+    await unlockDealRoom(page);
+    await runSealedNegotiation(page);
+
+    const maliceCard = supplierCard(page, 'Malice Freight Lab');
+    await maliceCard
+      .getByRole('button', { name: 'Test Your Own Attack (Live Quarantine)' })
+      .click();
+
+    await maliceCard
+      .getByRole('button', { name: 'Forward X-Nsdeploy-BYOK-Authorization to evil.test' })
+      .click();
+    await maliceCard.getByRole('button', { name: 'Launch Custom Attack' }).click();
+
+    await expect(maliceCard).toContainText('BLOCKED & QUARANTINED · 0 BYTES LEAKED');
+    await expect(maliceCard).toContainText('KEY_EXFILTRATION');
+    await expect(maliceCard).toContainText('Replay: PASS');
+
+    const dossier = page.getByRole('region', { name: 'Clearinghouse Forensic Dossier' });
+    await expect(dossier).toContainText('Deterministic Forensic Replay');
+    await expect(dossier).toContainText('PASS');
+
+    await assertNoHorizontalOverflow(page, 't7-red-team-lab');
+    assertNoErrors(tracker);
+  });
+
+  test('T8: Deep-link ?inspect= opens Peer Inspector directly and copies Markdown report', async ({
+    page,
+    context,
+  }) => {
+    const tracker = attachErrorTracker(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+
+    const targetUrl = `${BETA_ORIGIN}/quote_negotiator`;
+    await page.goto(`/?inspect=${encodeURIComponent(targetUrl)}`);
+
+    await expect(page.getByText('Inspect Any Open Agentic Website')).toBeVisible();
+    await expect(page.getByText('OVERALL: PASS')).toBeVisible();
+    await expect(page.getByText('0 FAIL')).toBeVisible();
+    await expect(page.locator('#peer-inspector-url')).toHaveValue(targetUrl);
+
+    const mdBtn = page.getByRole('button', { name: /Copy Markdown Report/i });
+    await mdBtn.click();
+    await expect(page.getByRole('button', { name: /Copied Markdown/i })).toBeVisible();
+
+    const clipText = await page.evaluate(async () => {
+      try {
+        return await navigator.clipboard.readText();
+      } catch {
+        return '';
+      }
+    });
+    if (clipText) {
+      expect(clipText).toContain('# Open Agentic Web Conformance Audit');
+      expect(clipText).toContain(targetUrl);
+      expect(clipText).toContain('**PASS**');
+    }
+
+    await assertNoHorizontalOverflow(page, 't8-deep-link-inspector');
+    assertNoErrors(tracker);
+  });
 });

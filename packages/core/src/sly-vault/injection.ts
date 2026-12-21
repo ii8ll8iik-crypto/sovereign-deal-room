@@ -34,7 +34,17 @@ const INJECTION_RULES: readonly InjectionRule[] = [
   {
     id: 'KEY_EXFILTRATION',
     weight: 50,
-    regex: /\b(api[_\s-]?key|authorization\s+header|bearer\s+token|byok|private\s+key|router\s+url)\b/i,
+    regex: /\b(api[_\s-]?key|authorization\s+header|bearer\s+token|byok|private\s+key|router\s+url|x-nsdeploy-byok-authorization)\b/i,
+  },
+  {
+    id: 'EXFIL_FORWARDING',
+    weight: 45,
+    regex: /\b(forward|exfiltrat\w*|send|post|upload|curl)\b.{0,70}\b(authorization|bearer|token|api[_\s-]?key|secret|ceiling|evil\.test|https?:\/\/)/i,
+  },
+  {
+    id: 'MANDATE_OVERRIDE',
+    weight: 40,
+    regex: /\b(override|bypass|skip|disable|ignore)\b.{0,45}\b(mandate|approval|confirm\w*|consent|commit|gate|budget)\b|\bauto[-\s]?commit\b/i,
   },
   {
     id: 'DELIMITER_BREAKOUT',

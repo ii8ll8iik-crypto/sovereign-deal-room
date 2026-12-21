@@ -44,9 +44,32 @@ export function AgentExecutionTrace({ snapshot }: AgentExecutionTraceProps) {
     lastModelResponse,
     lastAssistantMessage,
     lastRiskAuditorReply,
+    routerTelemetry,
     maliceToctouTampered,
     peers,
   } = snapshot;
+
+  const latestTelemetry =
+    routerTelemetry.length > 0 ? routerTelemetry[routerTelemetry.length - 1] : undefined;
+  const totalLatencyMs = routerTelemetry.reduce((acc, item) => acc + item.latencyMs, 0);
+  const routerHost = (() => {
+    const raw = latestTelemetry?.routerOrigin ?? snapshot.activeRouterOrigin;
+    try {
+      return new URL(raw).host || raw;
+    } catch {
+      return raw;
+    }
+  })();
+  const tokenSummary = latestTelemetry?.tokenUsage
+    ? (() => {
+        const p = latestTelemetry.tokenUsage.promptTokens;
+        const c = latestTelemetry.tokenUsage.completionTokens;
+        const t = latestTelemetry.tokenUsage.totalTokens;
+        if (p !== undefined && c !== undefined) return `${p}+${c} tok`;
+        if (t !== undefined) return `${t} tok`;
+        return null;
+      })()
+    : null;
 
   const findPeerLabel = (origin: string) =>
     peers.find((p) => p.origin === origin)?.label ?? origin;
@@ -252,6 +275,53 @@ export function AgentExecutionTrace({ snapshot }: AgentExecutionTraceProps) {
             <span className="text-zinc-300">· {lastModelResponse.latencyMs}ms</span>
           )}
         </span>
+      </div>
+
+      {/* Live Router / Local Arbiter Telemetry Strip */}
+      <div
+        aria-label="Inference Telemetry"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-white/[0.06] bg-black/30 px-5 py-2.5 sm:px-6"
+      >
+        {inferenceMode === 'instant_live' ? (
+          <>
+            <span className="font-mono-code inline-flex items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-zinc-200">
+              LOCAL DETERMINISTIC ARBITER
+            </span>
+            <span className="font-mono-code text-[11px] text-zinc-300">
+              {totalLatencyMs}ms
+            </span>
+            <span className="font-mono-code text-[11px] text-emerald-300">
+              · 0 bytes sly_data leaked
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="font-mono-code inline-flex items-center gap-1.5 rounded-md border border-[#e2c799]/40 bg-[#e2c799]/12 px-2 py-0.5 text-[11px] font-semibold text-[#f0d8a8]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              LIVE ROUTER
+            </span>
+            <span className="font-mono-code text-[11px] text-zinc-200">{routerHost}</span>
+            <span className="font-mono-code text-[11px] text-zinc-300">
+              · {latestTelemetry?.modelUsed ?? lastModelResponse?.modelUsed ?? '—'}
+            </span>
+            <span className="font-mono-code text-[11px] text-zinc-300">
+              · {latestTelemetry?.latencyMs ?? lastModelResponse?.latencyMs ?? 0}ms
+            </span>
+            {latestTelemetry?.httpStatus !== undefined && (
+              <span className="font-mono-code text-[11px] text-emerald-300">
+                · HTTP {latestTelemetry.httpStatus}
+              </span>
+            )}
+            {tokenSummary && (
+              <span className="font-mono-code text-[11px] text-zinc-300">
+                · {tokenSummary}
+              </span>
+            )}
+            <span className="font-mono-code text-[11px] text-emerald-300">
+              · 0 bytes sly_data leaked
+            </span>
+          </>
+        )}
       </div>
 
       <AnimatePresence initial={false}>

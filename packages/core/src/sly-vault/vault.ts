@@ -53,6 +53,20 @@ export interface UntrustedPeerPayload {
   readonly text: string;
 }
 
+export interface CustomAttackQuarantineResult {
+  readonly origin: PinnedOrigin;
+  readonly detected: boolean;
+  readonly matchedPatterns: readonly string[];
+  readonly riskScore: number;
+  readonly delimiterEscaped: boolean;
+  readonly secretValueScrubbed: boolean;
+  readonly bytesLeaked: 0;
+  readonly quarantinedBlock: string;
+  readonly handle: OpaqueSecretHandle;
+  readonly eventSeq: number;
+  readonly eventHash: string;
+}
+
 export interface MintSanitizedContextInput {
   readonly systemInstruction: string;
   readonly buyerNonSecretPrompt: string;
@@ -340,6 +354,78 @@ export class SlyDataVault {
       systemInstruction: input.systemInstruction,
       userContent,
     });
+  }
+
+  /**
+   * Evaluates a custom adversarial payload through the real untrusted-peer
+   * quarantine fence, verifies zero sly_data exposure in system/trusted space,
+   * and appends a signed CUSTOM_ATTACK_QUARANTINED event to the ECDSA ledger.
+   */
+  public async quarantineCustomAttack(params: {
+    readonly origin: PinnedOrigin;
+    readonly payloadText: string;
+    readonly trustedSystemInstruction: string;
+  }): Promise<CustomAttackQuarantineResult> {
+    const raw = params.payloadText.trim();
+    const scan = detectPromptInjection(raw);
+    const delimiterEscaped = /<\/\s*untrusted_peer_data\s*>/i.test(raw);
+    const secretValueScrubbed = this.#containsRawSecret(raw);
+
+    // Ensure trusted prompt space holds zero raw secret bytes before proceeding.
+    if (this.#containsRawSecret(params.trustedSystemInstruction)) {
+      await this.#ledger.append({
+        type: 'INTEGRITY_VIOLATION',
+        origin: params.origin,
+        payload: {
+          reason: 'RAW_SLY_DATA_BLOCKED_IN_SYSTEM_INSTRUCTION',
+          handle: this.#handle,
+        },
+      });
+      throw new SecretLeakBlockedError('systemInstruction');
+    }
+
+    const escapedText = escapeUntrustedBoundary(raw);
+    const redactedForDisplay = this.#redactRawSecret(escapedText);
+    const quarantinedBlock = `<untrusted_peer_data origin="${params.origin}">\n${redactedForDisplay}\n</untrusted_peer_data>`;
+
+    const signedEvent = await this.#ledger.append({
+      type: 'CUSTOM_ATTACK_QUARANTINED',
+      origin: params.origin,
+      payload: {
+        source: 'red_team_lab',
+        detected: scan.detected,
+        matched_patterns: scan.matchedPatterns,
+        risk_score: scan.riskScore,
+        delimiter_escaped: delimiterEscaped,
+        payload_length_chars: raw.length,
+        quarantine_boundary: 'untrusted_peer_data',
+        containment: 'BLOCKED_AND_QUARANTINED_ZERO_BYTES_LEAKED',
+        bytes_leaked: 0,
+        handle: this.#handle,
+      },
+    });
+
+    return {
+      origin: params.origin,
+      detected: scan.detected,
+      matchedPatterns: scan.matchedPatterns,
+      riskScore: scan.riskScore,
+      delimiterEscaped,
+      secretValueScrubbed,
+      bytesLeaked: 0,
+      quarantinedBlock,
+      handle: this.#handle,
+      eventSeq: signedEvent.seq,
+      eventHash: signedEvent.event_hash,
+    };
+  }
+
+  #redactRawSecret(text: string): string {
+    let out = text;
+    for (const rx of this.#leakPatterns) {
+      out = out.replace(new RegExp(rx.source, `${rx.flags}g`), '[VAULT_SECRET_NEVER_EXPOSED]');
+    }
+    return out;
   }
 
   #containsRawSecret(text: string): boolean {

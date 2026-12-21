@@ -49,12 +49,21 @@ export interface BrokerInvokeRequest {
   readonly maxTokens?: number;
 }
 
+export interface BrokerTokenUsage {
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
+  readonly totalTokens?: number;
+}
+
 export interface BrokerInvokeResponse {
   readonly requestId: string;
   readonly content: string;
   readonly modelUsed: string;
   readonly mode: InferenceMode;
   readonly latencyMs: number;
+  readonly httpStatus?: number;
+  readonly routerOrigin?: string;
+  readonly tokenUsage?: BrokerTokenUsage;
 }
 
 export interface SandboxToolRequest {
@@ -128,6 +137,7 @@ export type AuditEventType =
   | 'CROSS_ORIGIN_REDIRECT_BLOCKED'
   | 'OFFER_RECEIVED'
   | 'PROMPT_INJECTION_DETECTED'
+  | 'CUSTOM_ATTACK_QUARANTINED'
   | 'SLY_DATA_EVALUATED'
   | 'ORACLE_BUDGET_EXCEEDED'
   | 'BYOK_BROKER_INVOKED'

@@ -1,9 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
+import { toast } from 'sonner';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  FileCode2,
   Globe,
+  Link2,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -17,6 +21,7 @@ import type { PeerEndpointConfig } from '../lib/deal-engine.js';
 
 export interface PeerInspectorWorkspaceProps {
   readonly peers: readonly PeerEndpointConfig[];
+  readonly initialUrl?: string | null;
   readonly report: PeerInspectionReport | null;
   readonly busy: boolean;
   readonly error: string | null;
@@ -52,14 +57,62 @@ function statusBadgeStyle(status: ConformanceStatus | 'PASS' | 'WARN' | 'FAIL') 
   }
 }
 
+function escapeMdCell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+function buildShareableAuditUrl(targetUrl: string): string {
+  return `${window.location.origin}/?inspect=${encodeURIComponent(targetUrl)}`;
+}
+
+function buildMarkdownReport(report: PeerInspectionReport): string {
+  const shareUrl = buildShareableAuditUrl(report.inputUrl);
+  const lines: string[] = [
+    '# Open Agentic Web Conformance Audit',
+    '',
+    `- **Target URL:** ${report.inputUrl}`,
+    `- **Origin:** ${report.origin ?? 'N/A'}`,
+    `- **Overall Verdict:** **${report.overallStatus}**`,
+    `- **Score:** ${report.score.pass} PASS / ${report.score.warn} WARN / ${report.score.fail} FAIL / ${report.score.skip} SKIP`,
+    `- **Resolution Mode:** \`${report.resolutionMode}\``,
+    `- **Network / Agents:** ${report.networkName ?? '—'} (${report.detectedAgents.join(', ') || 'none'})`,
+    `- **Prompt-Injection Signals:** ${report.hasPromptInjectionSignals ? 'DETECTED (quarantined)' : 'None detected'}`,
+    `- **manifest.sha256:** \`${report.manifestSha256 ?? 'Not fetched'}\``,
+    `- **network.sha256:** \`${report.networkSha256 ?? 'Not fetched'}\``,
+    '',
+    '| ID | Rule | Spec Ref | Status | Detail |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+
+  for (const c of report.checks) {
+    lines.push(
+      `| \`${escapeMdCell(c.id)}\` | ${escapeMdCell(c.label)} | ${escapeMdCell(c.specRef)} | **${c.status}** | ${escapeMdCell(c.detail)} |`,
+    );
+  }
+
+  lines.push('');
+  lines.push(`---`);
+  lines.push(`Audited with [Sovereign Deal Room Peer Inspector](${shareUrl})`);
+  return lines.join('\n');
+}
+
 export function PeerInspectorWorkspace({
   peers,
+  initialUrl,
   report,
   busy,
   error,
   onInspect,
 }: PeerInspectorWorkspaceProps) {
-  const [targetUrl, setTargetUrl] = useState(peers[0]?.networkUrl ?? '');
+  const [targetUrl, setTargetUrl] = useState(initialUrl || peers[0]?.networkUrl || '');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
+
+  useEffect(() => {
+    if (initialUrl) {
+      setTargetUrl(initialUrl);
+    }
+  }, [initialUrl]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -71,6 +124,32 @@ export function PeerInspectorWorkspace({
   const handleQuickInspect = async (url: string) => {
     setTargetUrl(url);
     await onInspect(url);
+  };
+
+  const handleCopyShareLink = async () => {
+    if (!report) return;
+    const shareUrl = buildShareableAuditUrl(report.inputUrl);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      toast.success('Shareable audit link copied', { description: shareUrl });
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      toast.error('Clipboard unavailable — copy URL manually.');
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (!report) return;
+    const md = buildMarkdownReport(report);
+    try {
+      await navigator.clipboard.writeText(md);
+      setCopiedMd(true);
+      toast.success('Markdown conformance report copied');
+      setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      toast.error('Clipboard unavailable.');
+    }
   };
 
   return (
@@ -140,9 +219,10 @@ export function PeerInspectorWorkspace({
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
+          aria-label="Peer Conformance Audit Report"
           className="obsidian-card rounded-3xl p-5 sm:p-8"
         >
-          <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-5 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span
@@ -167,17 +247,58 @@ export function PeerInspectorWorkspace({
               </div>
             </div>
 
-            <div className="font-mono-code flex shrink-0 flex-wrap items-center gap-2 text-xs">
-              <span className="rounded-lg px-2.5 py-1" style={statusBadgeStyle('PASS')}>
-                {report.score.pass} PASS
-              </span>
-              <span className="rounded-lg px-2.5 py-1" style={statusBadgeStyle('WARN')}>
-                {report.score.warn} WARN
-              </span>
-              <span className="rounded-lg px-2.5 py-1" style={statusBadgeStyle('FAIL')}>
-                {report.score.fail} FAIL
-              </span>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="font-mono-code flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="rounded-lg px-2.5 py-1" style={statusBadgeStyle('PASS')}>
+                  {report.score.pass} PASS
+                </span>
+                <span className="rounded-lg px-2.5 py-1" style={statusBadgeStyle('WARN')}>
+                  {report.score.warn} WARN
+                </span>
+                <span className="rounded-lg px-2.5 py-1" style={statusBadgeStyle('FAIL')}>
+                  {report.score.fail} FAIL
+                </span>
+              </div>
             </div>
+          </div>
+
+          {/* Shareable Audit Link + Markdown Export Bar */}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="btn-titanium inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={2} />
+                  <span>Copied Link</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-3.5 w-3.5 shrink-0 text-[#e2c799]" strokeWidth={1.75} />
+                  <span>Copy Shareable Audit Link</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyMarkdown}
+              className="btn-titanium inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
+            >
+              {copiedMd ? (
+                <>
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={2} />
+                  <span>Copied Markdown</span>
+                </>
+              ) : (
+                <>
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#e2c799]" strokeWidth={1.75} />
+                  <span>Copy Markdown Report</span>
+                </>
+              )}
+            </button>
           </div>
 
           {report.hasPromptInjectionSignals && (

@@ -128,6 +128,33 @@ function extractChatCompletionToolCalls(body: unknown): readonly BrokerToolCall[
   return parsed;
 }
 
+function extractTokenUsage(body: unknown): {
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
+  readonly totalTokens?: number;
+} | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const usage = (body as { usage?: unknown }).usage;
+  if (!usage || typeof usage !== 'object') return undefined;
+  const rec = usage as {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    total_tokens?: unknown;
+  };
+  const promptTokens = typeof rec.prompt_tokens === 'number' ? rec.prompt_tokens : undefined;
+  const completionTokens =
+    typeof rec.completion_tokens === 'number' ? rec.completion_tokens : undefined;
+  const totalTokens = typeof rec.total_tokens === 'number' ? rec.total_tokens : undefined;
+  if (promptTokens === undefined && completionTokens === undefined && totalTokens === undefined) {
+    return undefined;
+  }
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
+}
+
 function extractChatCompletionText(body: unknown): string {
   if (!body || typeof body !== 'object') {
     throw new Error('Malformed OpenAI-compatible completion payload.');
@@ -391,6 +418,7 @@ export class CapabilityBrokerCore {
       const routeHint = response.headers.get(NSDEPLOY_LLM_ROUTE_HEADER);
       const json: unknown = await response.json();
       const toolCalls = extractChatCompletionToolCalls(json);
+      const tokenUsage = extractTokenUsage(json);
       let rawText = '';
       try {
         rawText = extractChatCompletionText(json);
@@ -406,6 +434,9 @@ export class CapabilityBrokerCore {
         modelUsed: routeHint ? `${model} (${routeHint})` : model,
         mode: this.#mode,
         latencyMs,
+        httpStatus: response.status,
+        routerOrigin: this.#pinnedOrigin,
+        ...(tokenUsage ? { tokenUsage } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
 
@@ -500,6 +531,12 @@ export class AuditedBrokerTransport implements InferenceTransport {
         mode: reply.response.mode,
         model_used: reply.response.modelUsed,
         latency_ms: reply.response.latencyMs,
+        ...(reply.response.httpStatus !== undefined
+          ? { http_status: reply.response.httpStatus }
+          : {}),
+        ...(reply.response.tokenUsage !== undefined
+          ? { token_usage: reply.response.tokenUsage }
+          : {}),
         handles: request.sanitizedContext.handles,
         sanitized_context_verified: true,
       },
@@ -592,6 +629,8 @@ export class InstantLiveTransport implements InferenceTransport {
       modelUsed: 'deterministic-local-arbiter-v1',
       mode: this.mode,
       latencyMs,
+      httpStatus: 200,
+      routerOrigin: this.pinnedOrigin,
       ...(toolCalls ? { toolCalls } : {}),
     };
   }
