@@ -197,26 +197,45 @@ export function MandateVaultPanel({
                 <span className="font-mono-code text-champagne-gradient text-3xl font-semibold tabular-nums">
                   ${secretCeiling}
                 </span>
-                <span className="font-mono-code text-xs text-zinc-500">
+                <span className="font-mono-code text-xs text-zinc-400">
                   {mandateTerms.currency} max
                 </span>
               </div>
 
               {!hasEvaluatedRound && (
-                <div className="no-print flex items-center gap-2.5">
+                <div className="no-print flex items-center gap-3">
                   <label htmlFor="sdr-ceiling-slider" className="sr-only">
                     Secret price ceiling
                   </label>
                   <input
                     id="sdr-ceiling-slider"
                     type="range"
-                    min={360}
-                    max={450}
+                    min={300}
+                    max={1000}
                     step={5}
-                    value={secretCeiling}
+                    value={Math.min(1000, Math.max(300, secretCeiling))}
                     disabled={busy}
                     onChange={(e) => onChangeCeiling(Number(e.target.value))}
                     className="h-1.5 w-36 cursor-pointer accent-[#e2c799]"
+                  />
+                  <label htmlFor="sdr-ceiling-input" className="sr-only">
+                    Exact secret price ceiling
+                  </label>
+                  <input
+                    id="sdr-ceiling-input"
+                    type="number"
+                    min={1}
+                    max={100000}
+                    step={5}
+                    value={secretCeiling}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (Number.isFinite(next) && next >= 1 && next <= 100000) {
+                        onChangeCeiling(next);
+                      }
+                    }}
+                    className="font-mono-code w-20 rounded-md border border-white/15 bg-black/50 px-2 py-1 text-right text-xs text-zinc-100 outline-none focus:border-[#e2c799]/60"
                   />
                 </div>
               )}

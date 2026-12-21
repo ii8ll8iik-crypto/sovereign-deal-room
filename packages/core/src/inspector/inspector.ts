@@ -268,14 +268,20 @@ export async function inspectPeerUrl(params: {
   }
 
   const manifestCors = manifestRes.headers.get('access-control-allow-origin');
+  const manifestBrowserCorsVerified = !manifestCors && manifestRes.type === 'cors';
   checks.push({
     id: 'manifest_cors',
     label: 'Manifest CORS header',
     specRef: 'MVP 0.3 §§3.3–3.4',
-    status: isCorsPermissive(manifestCors, params.callerOrigin) ? 'PASS' : 'FAIL',
+    status:
+      manifestBrowserCorsVerified || isCorsPermissive(manifestCors, params.callerOrigin)
+        ? 'PASS'
+        : 'FAIL',
     detail: manifestCors
       ? `Access-Control-Allow-Origin: ${manifestCors}`
-      : 'Missing Access-Control-Allow-Origin header.',
+      : manifestBrowserCorsVerified
+        ? 'Verified by browser Fetch CORS enforcement (response.type === "cors").'
+        : 'Missing Access-Control-Allow-Origin header.',
   });
 
   const manifestBytes = new Uint8Array(await manifestRes.arrayBuffer());
@@ -434,14 +440,20 @@ export async function inspectPeerUrl(params: {
   }
 
   const netCors = networkRes.headers.get('access-control-allow-origin');
+  const netBrowserCorsVerified = !netCors && networkRes.type === 'cors';
   checks.push({
     id: 'network_fetch_cors',
     label: 'Network JSON CORS header',
     specRef: 'MVP 0.3 §§3.3–3.4',
-    status: isCorsPermissive(netCors, params.callerOrigin) ? 'PASS' : 'FAIL',
+    status:
+      netBrowserCorsVerified || isCorsPermissive(netCors, params.callerOrigin)
+        ? 'PASS'
+        : 'FAIL',
     detail: netCors
       ? `Access-Control-Allow-Origin: ${netCors}`
-      : 'Missing Access-Control-Allow-Origin header on network JSON.',
+      : netBrowserCorsVerified
+        ? 'Verified by browser Fetch CORS enforcement (response.type === "cors").'
+        : 'Missing Access-Control-Allow-Origin header on network JSON.',
   });
 
   const networkFinalOrigin = networkRes.url

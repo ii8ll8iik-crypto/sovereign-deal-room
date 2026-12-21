@@ -15,7 +15,15 @@ import {
   type DealSessionSnapshot,
   type ModelConfigState,
 } from './lib/deal-engine.js';
-import { playVaultCue, playVaultUnlockSound, warmUpVaultAudio, type VaultAudioCue } from './lib/vault-audio.js';
+import {
+  playVaultCue,
+  playVaultUnlockSound,
+  preloadVaultAudio,
+  setVaultAudioMuted,
+  stopVaultAudio,
+  warmUpVaultAudio,
+  type VaultAudioCue,
+} from './lib/vault-audio.js';
 import { OneWayChamber3D } from './components/OneWayChamber3D.js';
 import { WorkspaceTopBar, type WorkspaceTab } from './components/WorkspaceTopBar.js';
 import { ModelSettingsDrawer } from './components/ModelSettingsDrawer.js';
@@ -175,6 +183,7 @@ export function App() {
   }, [view]);
 
   const handleLockVault = () => {
+    stopVaultAudio();
     setUnlocking(false);
     setArmed(false);
     unlockActiveRef.current = false;
@@ -184,6 +193,14 @@ export function App() {
     }
     setView('vault_gate');
   };
+
+  // Eagerly prefetch mastered vault audio bytes on mount (zero AudioContext warning)
+  useEffect(() => {
+    setVaultAudioMuted(!soundEnabled);
+    if (soundEnabled && view === 'vault_gate') {
+      preloadVaultAudio();
+    }
+  }, [soundEnabled, view]);
 
   // Live Deal Room handlers
   const handleApplyModelConfig = async (nextConfig: ModelConfigState) => {
@@ -420,8 +437,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    warmUpVaultAudio();
-                    setSoundEnabled((prev) => !prev);
+                    const next = !soundEnabled;
+                    setVaultAudioMuted(!next);
+                    setSoundEnabled(next);
+                    if (next) warmUpVaultAudio();
                   }}
                   title={soundEnabled ? 'Mute vault mechanics' : 'Enable vault mechanics sound'}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-zinc-400 transition hover:border-[#e2c799]/40 hover:text-[#e2c799]"
@@ -466,9 +485,9 @@ export function App() {
                     <motion.button
                       type="button"
                       onClick={handleTriggerUnlock}
-                      onMouseEnter={() => { if (soundEnabled) warmUpVaultAudio(); setArmed(true); }}
-                      onMouseLeave={() => setArmed(false)}
-                      onFocus={() => setArmed(true)}
+                      onPointerEnter={() => { if (soundEnabled) warmUpVaultAudio(); setArmed(true); }}
+                      onPointerLeave={() => setArmed(false)}
+                      onFocus={() => { if (soundEnabled) warmUpVaultAudio(); setArmed(true); }}
                       onBlur={() => setArmed(false)}
                       disabled={unlocking}
                       whileTap={{ scale: 0.985, y: 1 }}
