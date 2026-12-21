@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Toaster, toast } from 'sonner';
+import { AlertCircle, ArrowRight, Lock, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import type {
   PeerInspectionReport,
   ReceiptVerificationResult,
@@ -13,27 +15,40 @@ import {
   type DealSessionSnapshot,
   type ModelConfigState,
 } from './lib/deal-engine.js';
-import { TopBar, type ActiveTab, type ThemeMode } from './components/TopBar.js';
+import { playVaultCue, playVaultUnlockSound, warmUpVaultAudio, type VaultAudioCue } from './lib/vault-audio.js';
+import { OneWayChamber3D } from './components/OneWayChamber3D.js';
+import { WorkspaceTopBar, type WorkspaceTab } from './components/WorkspaceTopBar.js';
 import { ModelSettingsDrawer } from './components/ModelSettingsDrawer.js';
 import {
-  OneWayMirrorToggle,
+  OneWayMirrorBar,
   type MirrorPerspective,
-} from './components/OneWayMirrorToggle.js';
-import { MandateVaultCard } from './components/MandateVaultCard.js';
-import { PeerOffersGrid } from './components/PeerOffersGrid.js';
+} from './components/OneWayMirrorBar.js';
+import { MandateVaultPanel } from './components/MandateVaultPanel.js';
+import { PeerOffersArena } from './components/PeerOffersArena.js';
 import {
   CrossOriginConsentModal,
   IrreversibleCommitModal,
   UnknownOutcomeBanner,
 } from './components/ConsentAndCommitModals.js';
 import { ClearinghouseDossier } from './components/ClearinghouseDossier.js';
-import { PeerInspectorTab } from './components/PeerInspectorTab.js';
+import { PeerInspectorWorkspace } from './components/PeerInspectorWorkspace.js';
+
+type StageView = 'vault_gate' | 'workspace';
 
 export function App() {
-  const [theme, setTheme] = useState<ThemeMode>('paper');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('deal_table');
-  const [perspective, setPerspective] = useState<MirrorPerspective>('sovereign');
+  // 3D Vault Gate state
+  const [view, setView] = useState<StageView>('vault_gate');
+  const [armed, setArmed] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const soundEnabledRef = useRef(true);
+  soundEnabledRef.current = soundEnabled;
+  const veilRef = useRef<HTMLDivElement | null>(null);
+  const unlockActiveRef = useRef(false);
 
+  // Live Deal Room state
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('deal_table');
+  const [perspective, setPerspective] = useState<MirrorPerspective>('sovereign');
   const [modelConfig, setModelConfig] = useState<ModelConfigState>(DEFAULT_MODEL_CONFIG);
   const [secretCeiling, setSecretCeiling] = useState<number>(DEFAULT_SECRET_CEILING);
   const [appliedCeiling, setAppliedCeiling] = useState<number>(DEFAULT_SECRET_CEILING);
@@ -45,7 +60,6 @@ export function App() {
   const [modelDrawerOpen, setModelDrawerOpen] = useState<boolean>(false);
   const [consentModalOpen, setConsentModalOpen] = useState<boolean>(false);
   const [commitModalOpen, setCommitModalOpen] = useState<boolean>(false);
-
   const [tamperedDemoResult, setTamperedDemoResult] =
     useState<ReceiptVerificationResult | null>(null);
 
@@ -55,15 +69,7 @@ export function App() {
 
   const controllerRef = useRef<DealRoomController | null>(null);
 
-  // Sync theme token & mobile browser status-bar color
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'paper' ? '#F6F4EF' : '#0B0C0F');
-    }
-  }, [theme]);
-
+  // Bootstrap zero-network session quietly in local RAM
   const initSession = useCallback(
     async (ceiling: number, cfg: ModelConfigState): Promise<DealRoomController> => {
       const previous = controllerRef.current;
@@ -88,7 +94,6 @@ export function App() {
     [],
   );
 
-  // Initial zero-network session bootstrap
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -112,12 +117,84 @@ export function App() {
     };
   }, [initSession]);
 
+  // 3D Vault Gate transitions
+  const handleTriggerUnlock = () => {
+    if (unlocking) return;
+    setArmed(false);
+    if (soundEnabled) playVaultUnlockSound();
+    unlockActiveRef.current = true;
+    setUnlocking(true);
+  };
+
+  const handleUnlockCue = useCallback((cue: VaultAudioCue) => {
+    if (!soundEnabledRef.current) return;
+    playVaultCue(cue);
+  }, []);
+
+  const handleUnlockProgress = useCallback((progress: number) => {
+    const el = veilRef.current;
+    if (!el || !unlockActiveRef.current) return;
+    el.style.transition = 'none';
+    // Reach solid obsidian cleanly by progress = 0.98 before swapping views
+    const fade = Math.min(1, Math.max(0, (progress - 0.88) / 0.1));
+    const eased = fade * fade * (3 - 2 * fade);
+    el.style.opacity = String(eased);
+  }, []);
+
+  const handleUnlockComplete = useCallback(() => {
+    unlockActiveRef.current = false;
+    // Keep curtain completely opaque so swap never flashes a reset frame
+    if (veilRef.current) {
+      veilRef.current.style.transition = 'none';
+      veilRef.current.style.opacity = '1';
+    }
+    // Leave unlocking=true until vault_gate unmounts cleanly
+    setView('workspace');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  // Only reset unlocking & lift the veil AFTER OneWayChamber3D has unmounted
+  useEffect(() => {
+    if (view !== 'workspace') return;
+    setUnlocking(false);
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (veilRef.current) {
+          veilRef.current.style.transition = 'opacity 420ms cubic-bezier(0.22, 1, 0.36, 1)';
+          veilRef.current.style.opacity = '0';
+        }
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [view]);
+
+  const handleLockVault = () => {
+    setUnlocking(false);
+    setArmed(false);
+    unlockActiveRef.current = false;
+    if (veilRef.current) {
+      veilRef.current.style.transition = 'none';
+      veilRef.current.style.opacity = '0';
+    }
+    setView('vault_gate');
+  };
+
+  // Live Deal Room handlers
   const handleApplyModelConfig = async (nextConfig: ModelConfigState) => {
     setBusy(true);
     setErrorBanner(null);
     try {
       setModelConfig(nextConfig);
       await initSession(secretCeiling, nextConfig);
+      toast.success('Capability-Broker Worker re-initialized', {
+        description: `Mode: ${nextConfig.mode} · Model: ${nextConfig.model}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -129,6 +206,9 @@ export function App() {
     setPerspective('sovereign');
     try {
       await initSession(secretCeiling, modelConfig);
+      toast.message('Fresh ECDSA P-256 session initialized', {
+        description: 'Zero outbound peer requests sent.',
+      });
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
@@ -148,6 +228,11 @@ export function App() {
       const nextSnapshot = await controller.runFullSealedBidRound(modelConfig.model);
       setSnapshot(nextSnapshot);
       setConsentModalOpen(false);
+      toast.success('3 Origins SHA-256 Pinned & Scored', {
+        description: nextSnapshot.winner
+          ? `Winner: ${nextSnapshot.winner.offer.peerOrigin} ($${nextSnapshot.winner.offer.price}) · 0 bytes sly_data leaked.`
+          : 'Round completed and signed to local ECDSA ledger.',
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorBanner(
@@ -170,6 +255,13 @@ export function App() {
     try {
       const nextSnapshot = await controller.toggleMaliceToctouAndReverify();
       setSnapshot(nextSnapshot);
+      if (nextSnapshot.maliceToctouTampered) {
+        toast.error('TOCTOU Byte Drift Caught (Fail-Closed)', {
+          description: 'Malice server bytes diverged from pinned SHA-256 digest.',
+        });
+      } else {
+        toast.success('Original Malice Bytes Restored & Re-Verified');
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
@@ -189,6 +281,13 @@ export function App() {
       });
       setSnapshot(nextSnapshot);
       setCommitModalOpen(false);
+      if (nextSnapshot.commitRecord?.state === 'UNKNOWN_OUTCOME') {
+        toast.warning('Commit Halted in UNKNOWN_OUTCOME', {
+          description: 'Automatic retry locked. Verify Idempotency-Key manually.',
+        });
+      } else {
+        toast.success('Binding Order Signed & Sealed (VERIFIED_COMMITTED)');
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
       setCommitModalOpen(false);
@@ -214,6 +313,7 @@ export function App() {
             : 'Manually marked failed safe after peer confirmation.',
       });
       setSnapshot(nextSnapshot);
+      toast.success(`Manual Resolution Logged: ${resolution}`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
@@ -228,6 +328,7 @@ export function App() {
     try {
       const res = await controller.verifyTamperedCopyDemo();
       setTamperedDemoResult(res);
+      toast.error('1-Byte Tamper Detected by ECDSA Verifier');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
@@ -241,6 +342,9 @@ export function App() {
     try {
       const report = await DealRoomController.inspectExternalPeer(targetUrl);
       setInspectorReport(report);
+      toast.message(`Peer Audit Complete: ${report.overallStatus}`, {
+        description: report.origin ?? targetUrl,
+      });
     } catch (err) {
       setInspectorError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -252,119 +356,296 @@ export function App() {
   const peers = snapshot?.peers ?? getDefaultPeers();
 
   return (
-    <div className="min-h-dvh">
-      <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        inferenceMode={snapshot?.inferenceMode ?? modelConfig.mode}
-        activeModelName={modelConfig.model}
-        onOpenModelSettings={() => setModelDrawerOpen(true)}
-        theme={theme}
-        onToggleTheme={() => setTheme((prev) => (prev === 'paper' ? 'obsidian' : 'paper'))}
+    <div className="relative min-h-dvh overflow-x-clip bg-[#040507] text-zinc-100">
+      <Toaster theme="dark" position="bottom-right" />
+
+      {/* Frame-Synced Dark Obsidian + Antique Gold Cinema Dissolve */}
+      <div
+        ref={veilRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-50 transition-opacity duration-150"
+        style={{
+          opacity: 0,
+          background:
+            'radial-gradient(circle at 50% 50%, rgba(28, 22, 12, 0.96) 0%, #040507 66%)',
+        }}
       />
 
-      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-9">
-        {errorBanner && (
-          <div
-            role="alert"
-            className="no-print mb-5 flex items-start justify-between gap-3 rounded-2xl p-4 text-xs"
-            style={{
-              backgroundColor: 'var(--seal-crimson-bg)',
-              color: 'var(--seal-crimson)',
-              border: '1px solid var(--seal-crimson-border)',
-            }}
+      <AnimatePresence mode="wait">
+        {view === 'vault_gate' ? (
+          <motion.section
+            key="vault-gate"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0 } }}
+            transition={{ duration: 0.3 }}
+            aria-label="Sovereign Deal Room Vault Gate"
+            className="relative flex min-h-[100dvh] flex-col overflow-hidden"
           >
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
-              <span className="leading-relaxed">{errorBanner}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="font-mono-tech shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold underline"
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse 46% 58% at 68% 52%, rgba(201, 150, 52, 0.1) 0%, rgba(255, 255, 255, 0.022) 42%, transparent 74%), radial-gradient(ellipse 38% 36% at 18% 32%, rgba(255, 255, 255, 0.03), transparent 68%)',
+              }}
+            />
+            <div aria-hidden="true" className="hero-film-grain absolute inset-0" />
+            <div aria-hidden="true" className="hero-horizon-arc" />
+
+            {/* Unclipped Full-Viewport 3D Vault Stage */}
+            <OneWayChamber3D
+              armed={armed}
+              unlocking={unlocking}
+              onUnlockProgress={handleUnlockProgress}
+              onUnlockCue={handleUnlockCue}
+              onUnlockComplete={handleUnlockComplete}
+            />
+
+            <motion.header
+              animate={{ opacity: unlocking ? 0 : 1, y: unlocking ? -12 : 0 }}
+              transition={{ duration: 0.55 }}
+              className="pointer-events-none relative z-20 mx-auto flex w-full max-w-7xl items-center justify-between px-5 pt-6 sm:px-8 sm:pt-8"
             >
-              Dismiss
-            </button>
-          </div>
-        )}
+              <div className="flex items-center gap-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e2c799]/25 bg-white/[0.03]">
+                  <Lock className="h-3.5 w-3.5 text-[#e2c799]" strokeWidth={1.75} />
+                </span>
+                <span className="text-[14px] font-medium tracking-tight text-zinc-100">
+                  Sovereign Deal Room
+                </span>
+              </div>
 
-        {activeTab === 'deal_table' ? (
-          snapshot ? (
-            <div className="space-y-6">
-              {/* Signature One-Way Mirror Control */}
-              <OneWayMirrorToggle
-                perspective={perspective}
-                onChange={setPerspective}
-                hasActiveSession={hasEvaluatedRound}
-              />
+              <div className="pointer-events-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    warmUpVaultAudio();
+                    setSoundEnabled((prev) => !prev);
+                  }}
+                  title={soundEnabled ? 'Mute vault mechanics' : 'Enable vault mechanics sound'}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-zinc-400 transition hover:border-[#e2c799]/40 hover:text-[#e2c799]"
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </button>
+                <div className="font-mono-code inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-zinc-400">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <span>OAW 0.3 · Zero-Server</span>
+                </div>
+              </div>
+            </motion.header>
 
-              {/* Step 1: Mandate & Sovereign Vault */}
-              <MandateVaultCard
-                snapshot={snapshot}
-                secretCeiling={secretCeiling}
-                onChangeCeiling={setSecretCeiling}
-                perspective={perspective}
-                hasEvaluatedRound={hasEvaluatedRound}
-                busy={busy}
-                onRequestStart={() => setConsentModalOpen(true)}
-                onOpenCommitModal={() => setCommitModalOpen(true)}
-                onResetSession={handleResetSession}
-              />
+            <div className="pointer-events-none relative z-20 mx-auto my-auto grid w-full max-w-7xl items-center gap-8 px-5 pt-8 pb-64 sm:px-8 lg:grid-cols-12 lg:gap-4 lg:py-0">
+              <motion.div
+                animate={{ opacity: unlocking ? 0 : 1, x: unlocking ? -28 : 0 }}
+                transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:col-span-5"
+              >
+                <div className="font-mono-code mb-5 inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-[#e2c799]/85">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#e2c799]" />
+                  <span>One-Way Cryptographic Vault</span>
+                </div>
 
-              {/* UNKNOWN_OUTCOME Manual Gate (Appears only on Mid-Commit Drop) */}
-              {snapshot.commitRecord && (
-                <UnknownOutcomeBanner
-                  commitRecord={snapshot.commitRecord}
-                  busy={busy}
-                  onResolve={handleResolveUnknownOutcome}
-                />
-              )}
+                <h1 className="font-display text-luxury-gradient text-[3.1rem] leading-[1.03] font-normal tracking-[-0.02em] sm:text-[4.15rem] lg:text-[4.55rem]">
+                  Sealed deals.
+                  <br />
+                  <span className="text-champagne-gradient italic">Sovereign</span> memory.
+                </h1>
 
-              {/* Step 2: Sealed Envelopes -> Cross-Origin Pinned Offers */}
-              <PeerOffersGrid
-                snapshot={snapshot}
-                perspective={perspective}
-                busy={busy}
-                onToggleMaliceToctou={handleToggleMaliceToctou}
-              />
+                <p className="mt-5 max-w-md text-[15px] leading-[1.68] text-zinc-400">
+                  Compare live cross-origin quotes inside your browser while your price ceiling,
+                  API keys, and ECDSA keys never leave local memory.
+                </p>
 
-              {/* Step 3: Printable Clearinghouse Forensic Dossier */}
-              {hasEvaluatedRound && (
-                <ClearinghouseDossier
-                  snapshot={snapshot}
-                  tamperedDemoResult={tamperedDemoResult}
-                  busy={busy}
-                  onSimulateReceiptTamper={handleSimulateReceiptTamper}
-                  onRestoreReceiptCheck={() => setTamperedDemoResult(null)}
-                />
-              )}
+                <div className="mt-9">
+                  <div className="ignition-housing pointer-events-auto inline-block w-full sm:w-auto">
+                    <motion.button
+                      type="button"
+                      onClick={handleTriggerUnlock}
+                      onMouseEnter={() => { if (soundEnabled) warmUpVaultAudio(); setArmed(true); }}
+                      onMouseLeave={() => setArmed(false)}
+                      onFocus={() => setArmed(true)}
+                      onBlur={() => setArmed(false)}
+                      disabled={unlocking}
+                      whileTap={{ scale: 0.985, y: 1 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                      className="ignition-actuator w-full px-6 py-4 text-left sm:min-w-[300px]"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <span
+                          className={`flex h-2.5 w-2.5 rounded-full transition-all duration-300 ${
+                            armed
+                              ? 'bg-[#e2c799] shadow-[0_0_12px_rgba(226,199,153,0.95)]'
+                              : 'bg-emerald-400/80 shadow-[0_0_8px_rgba(52,211,153,0.65)]'
+                          }`}
+                        />
+                        <span className="flex flex-col leading-tight">
+                          <span className="text-[15px] font-medium tracking-wide text-white">
+                            Unlock Deal Room
+                          </span>
+                          <span className="font-mono-code mt-0.5 text-[10px] uppercase tracking-[0.14em] text-zinc-400">
+                            {armed ? 'Key aligned · Press to turn lock' : 'Enter live clearinghouse'}
+                          </span>
+                        </span>
+                      </span>
+
+                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e2c799]/40 bg-[#e2c799]/12">
+                        <ArrowRight
+                          className={`h-4 w-4 text-[#e2c799] transition-transform duration-300 ${
+                            armed ? 'translate-x-0.5' : ''
+                          }`}
+                          strokeWidth={1.85}
+                        />
+                      </span>
+                    </motion.button>
+                  </div>
+                </div>
+
+                <div className="font-mono-code mt-10 grid max-w-md grid-cols-3 gap-5 border-t border-white/[0.1] pt-6">
+                  <div>
+                    <div className="text-[15px] font-semibold tracking-tight text-[#e6cb96]">0 Bytes</div>
+                    <div className="mt-1 text-[12px] text-zinc-400">sly_data in LLM</div>
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-semibold tracking-tight text-emerald-400">64-Hex</div>
+                    <div className="mt-1 text-[12px] text-zinc-400">SHA-256 Pin</div>
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-semibold tracking-tight text-zinc-100">ECDSA</div>
+                    <div className="mt-1 text-[12px] text-zinc-400">Non-Extractable</div>
+                  </div>
+                </div>
+              </motion.div>
+
+              <div aria-hidden="true" className="hidden lg:col-span-7 lg:block" />
             </div>
-          ) : (
-            <div className="sdr-card rounded-2xl p-8 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
-              Initializing local Web Crypto ECDSA keypair and isolated Worker…
-            </div>
-          )
+          </motion.section>
         ) : (
-          <PeerInspectorTab
-            peers={peers}
-            report={inspectorReport}
-            busy={inspectorBusy}
-            error={inspectorError}
-            onInspect={handleInspectExternalPeer}
-          />
-        )}
-      </main>
+          <motion.div
+            key="live-workspace"
+            initial={{ opacity: 1, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            className="relative min-h-dvh"
+          >
+            {/* Quiet Ambient Vault Ceiling Glow */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-x-0 top-0 h-[420px]"
+              style={{
+                background:
+                  'radial-gradient(ellipse 68% 55% at 50% 0%, rgba(226, 199, 153, 0.065), transparent 72%)',
+              }}
+            />
 
-      {/* Quiet Institutional Footer */}
-      <footer
-        className="no-print mt-12 border-t py-6 text-center text-[11px]"
-        style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}
-      >
-        <div className="mx-auto max-w-5xl px-4 sm:px-6">
-          Sovereign Deal Room · Zero-Server Browser Runtime · OAW MVP Profile 0.3 · Non-Extractable
-          ECDSA P-256
-        </div>
-      </footer>
+            <WorkspaceTopBar
+              activeTab={activeTab}
+              onSelectTab={(tab) => {
+                setActiveTab(tab);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              inferenceMode={snapshot?.inferenceMode ?? modelConfig.mode}
+              activeModelName={modelConfig.model}
+              onOpenModelSettings={() => setModelDrawerOpen(true)}
+              onLockVault={handleLockVault}
+            />
+
+            <main className="relative z-10 mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10">
+              {errorBanner && (
+                <div
+                  role="alert"
+                  className="no-print mb-6 flex items-start justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/12 p-4 text-xs text-rose-300"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
+                    <span className="leading-relaxed">{errorBanner}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setErrorBanner(null)}
+                    className="font-mono-code shrink-0 text-[10px] font-semibold underline"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {activeTab === 'deal_table' ? (
+                snapshot ? (
+                  <div className="space-y-6">
+                    <OneWayMirrorBar
+                      perspective={perspective}
+                      onChange={setPerspective}
+                      hasActiveSession={hasEvaluatedRound}
+                    />
+
+                    <MandateVaultPanel
+                      snapshot={snapshot}
+                      secretCeiling={secretCeiling}
+                      onChangeCeiling={setSecretCeiling}
+                      perspective={perspective}
+                      hasEvaluatedRound={hasEvaluatedRound}
+                      busy={busy}
+                      onRequestStart={() => setConsentModalOpen(true)}
+                      onOpenCommitModal={() => setCommitModalOpen(true)}
+                      onResetSession={handleResetSession}
+                    />
+
+                    {snapshot.commitRecord && (
+                      <UnknownOutcomeBanner
+                        commitRecord={snapshot.commitRecord}
+                        busy={busy}
+                        onResolve={handleResolveUnknownOutcome}
+                      />
+                    )}
+
+                    <PeerOffersArena
+                      snapshot={snapshot}
+                      perspective={perspective}
+                      busy={busy}
+                      onToggleMaliceToctou={handleToggleMaliceToctou}
+                    />
+
+                    {hasEvaluatedRound && (
+                      <ClearinghouseDossier
+                        snapshot={snapshot}
+                        tamperedDemoResult={tamperedDemoResult}
+                        busy={busy}
+                        onSimulateReceiptTamper={handleSimulateReceiptTamper}
+                        onRestoreReceiptCheck={() => setTamperedDemoResult(null)}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="obsidian-card rounded-3xl p-10 text-center text-xs text-zinc-500">
+                    Initializing local Web Crypto ECDSA P-256 keypair and isolated Worker…
+                  </div>
+                )
+              ) : (
+                <PeerInspectorWorkspace
+                  peers={peers}
+                  report={inspectorReport}
+                  busy={inspectorBusy}
+                  error={inspectorError}
+                  onInspect={handleInspectExternalPeer}
+                />
+              )}
+            </main>
+
+            <footer className="no-print mt-12 border-t border-white/[0.06] py-7 text-center text-[11px] text-zinc-500">
+              <div className="mx-auto max-w-7xl px-4 sm:px-8">
+                Sovereign Deal Room · Zero-Server Browser Runtime · OAW MVP Profile 0.3 ·
+                Non-Extractable ECDSA P-256
+              </div>
+            </footer>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modals & Drawers */}
       <ModelSettingsDrawer

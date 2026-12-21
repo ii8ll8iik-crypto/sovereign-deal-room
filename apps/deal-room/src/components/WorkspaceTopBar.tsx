@@ -1,0 +1,135 @@
+import { motion } from 'motion/react';
+import { Globe, Lock, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import type { InferenceMode } from '@sovereign-web/core';
+
+export type WorkspaceTab = 'deal_table' | 'peer_inspector';
+
+export interface WorkspaceTopBarProps {
+  readonly activeTab: WorkspaceTab;
+  readonly onSelectTab: (tab: WorkspaceTab) => void;
+  readonly inferenceMode: InferenceMode;
+  readonly activeModelName: string;
+  readonly onOpenModelSettings: () => void;
+  readonly onLockVault: () => void;
+}
+
+function modeLabel(mode: InferenceMode): string {
+  switch (mode) {
+    case 'instant_live':
+      return 'Instant Live';
+    case 'mozilla_otari':
+      return 'Mozilla Otari';
+    case 'byok_worker':
+      return 'BYOK Worker';
+  }
+}
+
+export function WorkspaceTopBar({
+  activeTab,
+  onSelectTab,
+  inferenceMode,
+  activeModelName,
+  onOpenModelSettings,
+  onLockVault,
+}: WorkspaceTopBarProps) {
+  return (
+    <header className="no-print sticky top-0 z-30 border-b border-white/[0.07] bg-[#040507]/80 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-8">
+        {/* Identity + Lock Vault Return */}
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onLockVault}
+            title="Lock Vault and return to 3D Gate"
+            className="group flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#e2c799]/25 bg-white/[0.03] transition hover:border-[#e2c799]/55 hover:bg-[#e2c799]/10"
+          >
+            <Lock
+              className="h-4 w-4 text-[#e2c799] transition-transform group-hover:scale-105"
+              strokeWidth={1.75}
+            />
+          </button>
+          <div className="leading-tight">
+            <div className="flex items-center gap-2">
+              <span className="text-[14px] font-medium tracking-tight text-white">
+                Sovereign Deal Room
+              </span>
+              <span className="font-mono-code hidden rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-400 sm:inline-block">
+                OAW 0.3
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-500">Zero-Server Cryptographic Clearinghouse</p>
+          </div>
+        </div>
+
+        {/* Spring-Animated 2-Tab Navigation */}
+        <nav
+          aria-label="Clearinghouse Workspace"
+          className="order-3 flex w-full items-center rounded-xl border border-white/[0.08] bg-white/[0.025] p-1 sm:order-2 sm:w-auto"
+        >
+          {(
+            [
+              { id: 'deal_table', label: 'Deal Table', icon: ShieldCheck },
+              { id: 'peer_inspector', label: 'Inspect Peer', icon: Globe },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className="relative flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors sm:flex-none"
+                style={{ color: active ? '#ffffff' : '#a1a1aa' }}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="workspace-nav-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 rounded-lg border border-white/12 bg-white/[0.08] shadow-sm"
+                  />
+                )}
+                <Icon className="relative z-10 h-3.5 w-3.5" strokeWidth={1.75} />
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right Controls: AI Model Settings + Lock Gate */}
+        <div className="order-2 flex items-center gap-2 sm:order-3">
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.97 }}
+            onClick={onOpenModelSettings}
+            className="btn-titanium flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 text-xs font-medium"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                inferenceMode === 'instant_live'
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                  : 'bg-[#e2c799] shadow-[0_0_8px_rgba(226,199,153,0.75)]'
+              }`}
+            />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            <span className="hidden md:inline">{modeLabel(inferenceMode)}</span>
+            <span className="md:hidden">AI Model</span>
+            <span className="font-mono-code hidden max-w-[118px] truncate text-[10px] text-zinc-500 lg:inline">
+              {activeModelName}
+            </span>
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.97 }}
+            onClick={onLockVault}
+            className="btn-titanium hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs text-zinc-400 hover:text-[#e2c799] sm:inline-flex"
+          >
+            <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Lock</span>
+          </motion.button>
+        </div>
+      </div>
+    </header>
+  );
+}

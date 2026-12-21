@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Check,
   CheckCircle2,
@@ -82,110 +83,99 @@ export function ClearinghouseDossier({
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 1800);
     } catch {
-      // Clipboard may be unavailable in restricted contexts
+      // Clipboard may be unavailable
     }
   };
 
   return (
-    <section
+    <motion.section
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4 }}
       aria-label="Clearinghouse Forensic Dossier"
-      className="print-only-clean rounded-2xl"
-      style={{
-        backgroundColor: 'var(--surface-card)',
-        border: cryptoValid
-          ? '1px solid var(--hairline-strong)'
-          : '1.5px solid var(--seal-crimson)',
-      }}
+      className="obsidian-card print-clean overflow-hidden rounded-3xl"
+      style={!cryptoValid ? { borderColor: 'rgba(244, 63, 94, 0.65)' } : undefined}
     >
       {/* Dossier Header */}
-      <div
-        className="flex flex-col gap-4 border-b p-5 sm:flex-row sm:items-start sm:justify-between sm:p-7"
-        style={{ borderColor: 'var(--hairline)' }}
-      >
+      <div className="flex flex-col gap-4 border-b border-white/[0.08] p-6 sm:flex-row sm:items-start sm:justify-between sm:p-8">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <FileCheck2 className="h-4 w-4" strokeWidth={1.75} />
-            <span
-              className="font-mono-tech text-[10px] font-medium uppercase tracking-[0.14em]"
-              style={{ color: 'var(--ink-muted)' }}
-            >
+            <FileCheck2 className="h-4 w-4 text-[#e2c799]" strokeWidth={1.75} />
+            <span className="font-mono-code text-[10px] uppercase tracking-[0.16em] text-[#e2c799]/85">
               Clearinghouse Forensic Dossier · DealReceipt v{receipt.receipt_version}
             </span>
           </div>
-          <h2 className="font-editorial mt-1.5 text-2xl font-normal sm:text-3xl">
+          <h2 className="font-display text-luxury-gradient mt-1.5 text-3xl font-normal sm:text-4xl">
             Verifiable Deal Certificate
           </h2>
-          <p className="mt-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+          <p className="mt-1.5 text-xs text-zinc-400">
             Signed locally with a non-extractable Web Crypto ECDSA P-256 key. Verifiable offline
-            without trusting this page or any server.
+            without trusting this browser page or any server.
           </p>
         </div>
 
-        {/* Certificate Action Buttons */}
         <div className="no-print flex flex-wrap items-center gap-2">
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
             onClick={handleDownloadJson}
-            className="sdr-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
+            className="btn-titanium inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
           >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <Download className="h-3.5 w-3.5 text-[#e2c799]" strokeWidth={1.75} />
             <span>deal-receipt.json</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
             onClick={() => window.print()}
-            className="sdr-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
+            className="btn-titanium inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
           >
             <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>Print / PDF</span>
-          </button>
+          </motion.button>
 
           {isTamperedDemo ? (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={onRestoreReceiptCheck}
               disabled={busy}
-              className="sdr-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
+              className="btn-titanium inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
             >
               <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Restore Authentic Copy</span>
-            </button>
+            </motion.button>
           ) : (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
               onClick={onSimulateReceiptTamper}
               disabled={busy}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium transition"
-              style={{
-                backgroundColor: 'var(--seal-crimson-bg)',
-                color: 'var(--seal-crimson)',
-                border: '1px solid var(--seal-crimson-border)',
-              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
             >
               <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Flip 1 Byte</span>
-            </button>
+            </motion.button>
           )}
         </div>
       </div>
 
       {/* Two Proof Seals: Cryptographic Authenticity + Deterministic Forensic Replay */}
-      <div className="grid gap-3 p-5 sm:grid-cols-2 sm:p-7">
-        {/* Seal 1: ECDSA v2.0 Verification */}
+      <div className="grid gap-4 p-6 sm:grid-cols-2 sm:p-8">
         <div
-          className="rounded-xl p-4"
+          className="rounded-2xl border p-5"
           style={
             cryptoValid
               ? {
-                  backgroundColor: 'var(--seal-emerald-bg)',
-                  border: '1px solid var(--seal-emerald-border)',
-                  color: 'var(--seal-emerald)',
+                  backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                  borderColor: 'rgba(52, 211, 153, 0.3)',
+                  color: '#6ee7b7',
                 }
               : {
-                  backgroundColor: 'var(--seal-crimson-bg)',
-                  border: '1px solid var(--seal-crimson-border)',
-                  color: 'var(--seal-crimson)',
+                  backgroundColor: 'rgba(244, 63, 94, 0.12)',
+                  borderColor: 'rgba(244, 63, 94, 0.42)',
+                  color: '#fda4af',
                 }
           }
         >
@@ -202,13 +192,13 @@ export function ClearinghouseDossier({
                   : 'TAMPER DETECTED — Signature Broken'}
               </span>
             </div>
-            <span className="font-mono-tech rounded bg-black/10 px-1.5 py-0.5 text-[10px] font-semibold">
+            <span className="font-mono-code rounded bg-black/30 px-2 py-0.5 text-[10px] font-semibold">
               {cryptoValid ? 'VALID' : 'INVALID'}
             </span>
           </div>
 
           {activeVerification.valid ? (
-            <dl className="font-mono-tech mt-3 space-y-1 text-[11px]">
+            <dl className="font-mono-code mt-3.5 space-y-1.5 text-[11px]">
               <div className="flex justify-between gap-2">
                 <dt className="opacity-75">Algorithms</dt>
                 <dd className="font-medium">{activeVerification.verifiedAlgorithms.join(', ')}</dd>
@@ -225,7 +215,7 @@ export function ClearinghouseDossier({
               </div>
             </dl>
           ) : (
-            <div className="font-mono-tech mt-3 space-y-1 text-[11px]">
+            <div className="font-mono-code mt-3.5 space-y-1.5 text-[11px]">
               <div>
                 Failed at event seq:{' '}
                 <strong>
@@ -239,39 +229,34 @@ export function ClearinghouseDossier({
           )}
         </div>
 
-        {/* Seal 2: Deterministic Forensic Execution Replay */}
         <div
-          className="rounded-xl p-4"
+          className="obsidian-well rounded-2xl p-5"
           style={
-            replayPassed
+            !replayPassed
               ? {
-                  backgroundColor: 'var(--surface-subtle)',
-                  border: '1px solid var(--hairline)',
-                  color: 'var(--ink-primary)',
+                  backgroundColor: 'rgba(244, 63, 94, 0.12)',
+                  borderColor: 'rgba(244, 63, 94, 0.4)',
+                  color: '#fda4af',
                 }
-              : {
-                  backgroundColor: 'var(--seal-crimson-bg)',
-                  border: '1px solid var(--seal-crimson-border)',
-                  color: 'var(--seal-crimson)',
-                }
+              : undefined
           }
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <Fingerprint className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+              <Fingerprint className="h-4 w-4 shrink-0 text-[#e2c799]" strokeWidth={1.75} />
               <span>Deterministic Forensic Replay</span>
             </div>
             <span
-              className="font-mono-tech rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              className="font-mono-code rounded px-2 py-0.5 text-[10px] font-semibold"
               style={
                 replayPassed
                   ? {
-                      backgroundColor: 'var(--seal-emerald-bg)',
-                      color: 'var(--seal-emerald)',
+                      backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                      color: '#6ee7b7',
                     }
                   : {
-                      backgroundColor: 'var(--seal-crimson-bg)',
-                      color: 'var(--seal-crimson)',
+                      backgroundColor: 'rgba(244, 63, 94, 0.2)',
+                      color: '#fda4af',
                     }
               }
             >
@@ -279,77 +264,63 @@ export function ClearinghouseDossier({
             </span>
           </div>
 
-          <dl
-            className="font-mono-tech mt-3 space-y-1 text-[11px]"
-            style={{ color: replayPassed ? 'var(--ink-secondary)' : 'inherit' }}
-          >
+          <dl className="font-mono-code mt-3.5 space-y-1.5 text-[11px] text-zinc-400">
             <div className="flex justify-between gap-2">
               <dt>Events Replayed</dt>
-              <dd className="font-medium">{forensicReplay?.checkedEvents ?? events.length}</dd>
+              <dd className="font-medium text-zinc-200">
+                {forensicReplay?.checkedEvents ?? events.length}
+              </dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt>Pinned Origins</dt>
-              <dd className="font-medium">{forensicReplay?.pinnedOrigins.length ?? 0}</dd>
+              <dd className="font-medium text-zinc-200">
+                {forensicReplay?.pinnedOrigins.length ?? 0}
+              </dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt>Final State</dt>
-              <dd className="font-semibold">{receipt.final_state}</dd>
+              <dd className="font-semibold text-[#e2c799]">{receipt.final_state}</dd>
             </div>
           </dl>
         </div>
       </div>
 
-      {/* Summary Metadata Grid */}
-      <div
-        className="grid gap-3 border-t px-5 py-4 text-xs sm:grid-cols-3 sm:px-7"
-        style={{ borderColor: 'var(--hairline)' }}
-      >
+      {/* Metadata Strip */}
+      <div className="grid gap-3 border-t border-white/[0.08] px-6 py-4 text-xs sm:grid-cols-3 sm:px-8">
         <div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-            Mandate SHA-256
-          </div>
-          <div className="font-mono-tech mt-0.5 text-[11px] font-medium">
+          <div className="text-[11px] text-zinc-500">Mandate SHA-256</div>
+          <div className="font-mono-code mt-0.5 text-[11px] text-zinc-200">
             {shortDigest(receipt.mandate_hash)}
           </div>
         </div>
         <div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-            Selected Supplier Origin
-          </div>
-          <div className="font-mono-tech mt-0.5 truncate text-[11px] font-medium">
+          <div className="text-[11px] text-zinc-500">Selected Supplier Origin</div>
+          <div className="font-mono-code mt-0.5 truncate text-[11px] text-zinc-200">
             {receipt.winner_origin ?? 'None selected'}
           </div>
         </div>
         <div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-            Envelope Keys / Signatures
-          </div>
-          <div className="font-mono-tech mt-0.5 text-[11px] font-medium">
+          <div className="text-[11px] text-zinc-500">Envelope Keys / Signatures</div>
+          <div className="font-mono-code mt-0.5 text-[11px] text-zinc-200">
             {receipt.keys.length} key(s) · {receipt.signatures.length} signature(s)
           </div>
         </div>
       </div>
 
-      {/* Offline Verifier Command */}
-      <div
-        className="no-print flex flex-col gap-2 border-t px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-7"
-        style={{
-          borderColor: 'var(--hairline)',
-          backgroundColor: 'var(--surface-subtle)',
-        }}
-      >
-        <div className="flex min-w-0 items-center gap-2 text-[11px]">
-          <Terminal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <code className="font-mono-tech truncate">{CLI_VERIFY_CMD}</code>
+      {/* Offline Verifier CLI Bar */}
+      <div className="no-print flex flex-col gap-2 border-t border-white/[0.08] bg-black/35 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <div className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-300">
+          <Terminal className="h-3.5 w-3.5 shrink-0 text-[#e2c799]" strokeWidth={1.75} />
+          <code className="font-mono-code truncate">{CLI_VERIFY_CMD}</code>
         </div>
         <button
           type="button"
           onClick={handleCopyCli}
-          className="sdr-btn-secondary inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium"
+          className="btn-titanium inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-[11px] font-medium"
         >
           {copiedCmd ? (
             <>
-              <Check className="h-3.5 w-3.5 text-emerald-600" strokeWidth={2} />
+              <Check className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2} />
               <span>Copied</span>
             </>
           ) : (
@@ -361,68 +332,43 @@ export function ClearinghouseDossier({
         </button>
       </div>
 
-      {/* Collapsible Signed Audit Trail (Progressive Disclosure) */}
-      <div className="border-t px-5 py-3.5 sm:px-7" style={{ borderColor: 'var(--hairline)' }}>
+      {/* Collapsible Signed Audit Event Chain */}
+      <div className="border-t border-white/[0.08] px-6 py-4 sm:px-8">
         <button
           type="button"
           onClick={() => setShowChain((prev) => !prev)}
-          className="no-print flex w-full items-center justify-between gap-2 text-left text-xs font-medium"
-          style={{ color: 'var(--ink-secondary)' }}
+          className="no-print flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-zinc-300 transition hover:text-white"
         >
           <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.75} />
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.85} />
             <span>Signed Cryptographic Event Chain ({events.length} immutable events)</span>
           </span>
           {showChain ? (
-            <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+            <ChevronUp className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
           ) : (
-            <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+            <ChevronDown className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
           )}
         </button>
 
         {showChain && (
-          <ol className="mt-3 space-y-2">
+          <ol className="mt-3.5 space-y-2">
             {events.map((ev) => (
-              <li
-                key={ev.seq}
-                className="rounded-xl p-3 text-[11px]"
-                style={{
-                  backgroundColor: 'var(--surface-subtle)',
-                  border: '1px solid var(--hairline)',
-                }}
-              >
+              <li key={ev.seq} className="obsidian-well rounded-xl p-3 text-[11px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono-tech font-semibold">#{ev.seq}</span>
-                    <span
-                      className="font-mono-tech rounded px-1.5 py-0.5 text-[10px] font-medium"
-                      style={{
-                        backgroundColor: 'var(--surface-card)',
-                        border: '1px solid var(--hairline)',
-                      }}
-                    >
+                    <span className="font-mono-code font-semibold text-[#e2c799]">#{ev.seq}</span>
+                    <span className="font-mono-code rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-200">
                       {ev.type}
                     </span>
                     {ev.origin && (
-                      <span
-                        className="font-mono-tech text-[10px]"
-                        style={{ color: 'var(--ink-muted)' }}
-                      >
-                        {ev.origin}
-                      </span>
+                      <span className="font-mono-code text-[10px] text-zinc-500">{ev.origin}</span>
                     )}
                   </div>
-                  <span
-                    className="font-mono-tech text-[10px]"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
+                  <span className="font-mono-code text-[10px] text-zinc-500">
                     H={ev.event_hash.slice(0, 10)}…
                   </span>
                 </div>
-                <div
-                  className="font-mono-tech mt-1.5 truncate text-[10px]"
-                  style={{ color: 'var(--ink-secondary)' }}
-                >
+                <div className="font-mono-code mt-1.5 truncate text-[10px] text-zinc-400">
                   {summarizePayload(ev)}
                 </div>
               </li>
@@ -430,6 +376,6 @@ export function ClearinghouseDossier({
           </ol>
         )}
       </div>
-    </section>
+    </motion.section>
   );
 }
