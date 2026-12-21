@@ -153,7 +153,7 @@ export function ModelSettingsDrawer({
                 <h2 id="model-drawer-title" className="text-base font-medium tracking-tight text-white">
                   AI Model Settings
                 </h2>
-                <p className="font-mono-code mt-0.5 text-[11px] text-zinc-500">
+                <p className="font-mono-code mt-0.5 text-xs text-zinc-400">
                   Pluggable Browser Inference · OAW 0.3 Section 4
                 </p>
               </div>
@@ -162,7 +162,7 @@ export function ModelSettingsDrawer({
                 onClick={onClose}
                 disabled={busy}
                 aria-label="Close AI model settings"
-                className="btn-titanium flex h-9 w-9 items-center justify-center rounded-xl"
+                className="btn-titanium flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
@@ -197,13 +197,13 @@ export function ModelSettingsDrawer({
                           <span className="text-sm font-medium text-white">{option.title}</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono-code rounded border border-white/10 bg-black/40 px-2 py-0.5 text-[10px] text-zinc-400">
+                          <span className="font-mono-code rounded border border-white/12 bg-black/40 px-2 py-0.5 text-[11px] text-zinc-300">
                             {option.badge}
                           </span>
                           {selected && <Check className="h-4 w-4 text-[#e2c799]" strokeWidth={2} />}
                         </div>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-zinc-400">{option.summary}</p>
+                      <p className="mt-2 text-xs leading-relaxed text-zinc-300">{option.summary}</p>
                     </button>
                   );
                 })}
@@ -214,7 +214,7 @@ export function ModelSettingsDrawer({
                   <div>
                     <label
                       htmlFor="sdr-router-url"
-                      className="block text-[11px] font-medium text-zinc-400"
+                      className="block text-xs font-medium text-zinc-300"
                     >
                       Provider Base URL
                     </label>
@@ -231,7 +231,7 @@ export function ModelSettingsDrawer({
                   <div>
                     <label
                       htmlFor="sdr-model-id"
-                      className="block text-[11px] font-medium text-zinc-400"
+                      className="block text-xs font-medium text-zinc-300"
                     >
                       Model Identifier
                     </label>
@@ -248,7 +248,7 @@ export function ModelSettingsDrawer({
                   <div>
                     <label
                       htmlFor="sdr-api-key"
-                      className="block text-[11px] font-medium text-zinc-400"
+                      className="block text-xs font-medium text-zinc-300"
                     >
                       API Key (Worker RAM Only)
                     </label>
@@ -263,7 +263,7 @@ export function ModelSettingsDrawer({
                     />
                   </div>
 
-                  <div className="flex items-start gap-2.5 rounded-xl border border-emerald-400/25 bg-emerald-400/10 p-3 text-[11px] leading-relaxed text-emerald-300">
+                  <div className="flex items-start gap-2.5 rounded-xl border border-emerald-400/25 bg-emerald-400/10 p-3 text-xs leading-relaxed text-emerald-200">
                     <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>
                       Delivered directly into the isolated Capability-Broker Web Worker. Never
@@ -280,12 +280,12 @@ export function ModelSettingsDrawer({
                 </div>
               )}
 
-              <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-white/[0.08] pt-5">
+              <div className="mt-6 flex flex-col-reverse gap-2.5 border-t border-white/[0.08] pt-5 sm:flex-row sm:items-center sm:justify-end">
                 <button
                   type="button"
                   onClick={onClose}
                   disabled={busy}
-                  className="btn-titanium min-h-[42px] rounded-xl px-4 text-xs font-medium"
+                  className="btn-titanium min-h-[44px] w-full rounded-xl px-4 text-xs font-medium sm:w-auto"
                 >
                   Cancel
                 </button>
@@ -293,7 +293,7 @@ export function ModelSettingsDrawer({
                   type="submit"
                   disabled={busy}
                   whileTap={{ scale: 0.98 }}
-                  className="ignition-actuator min-h-[42px] px-5 text-xs font-medium"
+                  className="ignition-actuator min-h-[44px] w-full justify-center px-5 text-xs font-medium sm:w-auto"
                 >
                   {busy ? 'Initializing Worker…' : 'Apply and restart'}
                 </motion.button>

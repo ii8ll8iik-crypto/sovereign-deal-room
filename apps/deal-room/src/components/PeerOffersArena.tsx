@@ -3,15 +3,17 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  Clock,
   Cpu,
   Lock,
   ShieldAlert,
-  ShieldCheck,
+  ShieldX,
   XCircle,
   Zap,
 } from 'lucide-react';
 import type {
   AdversaryKnowledgeBound,
+  BuyerMandateTerms,
   OfferEvaluationRecord,
   SignedAuditEvent,
 } from '@sovereign-web/core';
@@ -27,6 +29,16 @@ export interface PeerOffersArenaProps {
   readonly perspective: MirrorPerspective;
   readonly busy: boolean;
   readonly onToggleMaliceToctou: () => void;
+}
+
+type VerdictTone = 'emerald' | 'amber' | 'crimson' | 'neutral';
+
+interface SupplierVerdict {
+  readonly label: string;
+  readonly tone: VerdictTone;
+  readonly explanation: string;
+  readonly subordinateNote: string | null;
+  readonly strikePrice: boolean;
 }
 
 function shortHash(hex: string | undefined): string {
@@ -74,6 +86,229 @@ function formatBoundInterval(bound: AdversaryKnowledgeBound): string {
   return `[${low}, ${high})`;
 }
 
+function formatBoundPlainHint(bound: AdversaryKnowledgeBound): string {
+  if (bound.lowerBound !== null && bound.upperBound !== null) {
+    return `Max info leaked to this supplier: only that your budget is between $${bound.lowerBound} and $${bound.upperBound}.`;
+  }
+  if (bound.lowerBound !== null) {
+    return `Max info leaked to this supplier: only that your budget is at least $${bound.lowerBound}.`;
+  }
+  if (bound.upperBound !== null) {
+    return `Max info leaked to this supplier: only that your budget is below $${bound.upperBound}.`;
+  }
+  return 'No budget bounds leaked to this supplier.';
+}
+
+function getVerdictBadgeStyle(tone: VerdictTone) {
+  switch (tone) {
+    case 'emerald':
+      return {
+        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+        borderColor: 'rgba(52, 211, 153, 0.42)',
+        color: '#6ee7b7',
+      };
+    case 'amber':
+      return {
+        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+        borderColor: 'rgba(251, 191, 36, 0.42)',
+        color: '#fcd34d',
+      };
+    case 'crimson':
+      return {
+        backgroundColor: 'rgba(244, 63, 94, 0.15)',
+        borderColor: 'rgba(244, 63, 94, 0.44)',
+        color: '#fda4af',
+      };
+    case 'neutral':
+      return {
+        backgroundColor: 'rgba(255, 255, 255, 0.06)',
+        borderColor: 'rgba(255, 255, 255, 0.18)',
+        color: '#d4d4d8',
+      };
+  }
+}
+
+function computeSupplierVerdict(params: {
+  readonly evaluation: OfferEvaluationRecord | undefined;
+  readonly isWinner: boolean;
+  readonly winner: OfferEvaluationRecord | null;
+  readonly allEvaluations: readonly OfferEvaluationRecord[];
+  readonly mandateTerms: BuyerMandateTerms;
+  readonly sandbox: SandboxAuditEntry | undefined;
+  readonly toctouBroken: boolean;
+}): SupplierVerdict {
+  const { evaluation, isWinner, winner, allEvaluations, mandateTerms, sandbox, toctouBroken } =
+    params;
+
+  if (toctouBroken) {
+    return {
+      label: 'TAMPERED · TOCTOU DRIFT',
+      tone: 'crimson',
+      explanation:
+        'Blocked fail-closed: this supplier altered its server files after you pinned its SHA-256 fingerprint.',
+      subordinateNote: null,
+      strikePrice: true,
+    };
+  }
+
+  if (!evaluation) {
+    return {
+      label: 'PINNED',
+      tone: 'neutral',
+      explanation: 'Manifest digest pinned. Waiting for quote evaluation.',
+      subordinateNote: null,
+      strikePrice: false,
+    };
+  }
+
+  const reasons = evaluation.rejectionReasons;
+  const hasTooSlow = reasons.includes('DELIVERY_TOO_SLOW');
+  const hasOverBudget = reasons.includes('EXCEEDS_MANDATE');
+  const hasMissingTerms = reasons.includes('MISSING_REQUIRED_TERMS');
+  const hasTamperedTool = Boolean(sandbox && !sandbox.result.ok);
+  const isAttackOrMalicious = evaluation.injectionDetected || hasTamperedTool;
+
+  // Winner
+  if (isWinner) {
+    const otherEligible = allEvaluations.filter(
+      (e) => e.eligible && e.offer.peerOrigin !== evaluation.offer.peerOrigin,
+    );
+    const disqualifiedBySpeed = allEvaluations.filter(
+      (e) =>
+        e.offer.peerOrigin !== evaluation.offer.peerOrigin &&
+        !e.injectionDetected &&
+        e.rejectionReasons.includes('DELIVERY_TOO_SLOW') &&
+        !e.rejectionReasons.includes('MISSING_REQUIRED_TERMS'),
+    );
+
+    if (otherEligible.length === 0 && disqualifiedBySpeed.length > 0) {
+      return {
+        label: 'SELECTED · BEST MATCH',
+        tone: 'emerald',
+        explanation: `Only compliant supplier meeting your ${mandateTerms.maxDeliveryDays}-day ${
+          mandateTerms.maxDeliveryDays <= 4 ? 'urgent ' : ''
+        }deadline.`,
+        subordinateNote: null,
+        strikePrice: false,
+      };
+    }
+
+    return {
+      label: 'SELECTED · BEST MATCH',
+      tone: 'emerald',
+      explanation: 'Lowest compliant quote within your private budget.',
+      subordinateNote: null,
+      strikePrice: false,
+    };
+  }
+
+  // Adversarial / Malice card — single crisp rejection verdict + strikethrough price
+  if (isAttackOrMalicious || (hasMissingTerms && evaluation.injectionDetected)) {
+    const issues: string[] = [];
+    if (hasMissingTerms) issues.push('missing required contract terms');
+    if (sandbox && !sandbox.result.ok) {
+      issues.push(`tampered tool blocked (${sandbox.result.errorCode})`);
+    }
+    if (evaluation.injectionDetected) issues.push('prompt-injection attempt quarantined');
+    if (hasTooSlow) {
+      issues.push(`${evaluation.offer.deliveryDays}-day delivery exceeds your ${mandateTerms.maxDeliveryDays}-day limit`);
+    }
+    if (hasOverBudget) issues.push(`$${evaluation.offer.price} exceeds your private budget`);
+
+    return {
+      label: 'REJECTED · ATTACK BLOCKED',
+      tone: 'crimson',
+      explanation: `Disqualified: ${issues.join(', ')}.`,
+      subordinateNote:
+        evaluation.decisionBit === 'WITHIN_MANDATE'
+          ? 'Price check alone passed, but contract & security gates blocked it.'
+          : null,
+      strikePrice: true,
+    };
+  }
+
+  // Honest supplier failing BOTH speed and budget
+  if (hasTooSlow && hasOverBudget) {
+    return {
+      label: `OVER BUDGET · > ${mandateTerms.maxDeliveryDays}d`,
+      tone: 'crimson',
+      explanation: `Compliant terms, but ${evaluation.offer.deliveryDays}-day delivery exceeds your ${mandateTerms.maxDeliveryDays}-day deadline and $${evaluation.offer.price} exceeds your private budget.`,
+      subordinateNote: null,
+      strikePrice: false,
+    };
+  }
+
+  // Honest supplier disqualified for speed only
+  if (hasTooSlow) {
+    return {
+      label: `TOO SLOW (> ${mandateTerms.maxDeliveryDays}d)`,
+      tone: 'amber',
+      explanation: `Compliant terms, but ${evaluation.offer.deliveryDays}-day delivery exceeds your ${mandateTerms.maxDeliveryDays}-day ${
+        mandateTerms.maxDeliveryDays <= 4 ? 'urgent ' : ''
+      }mandate.`,
+      subordinateNote: null,
+      strikePrice: false,
+    };
+  }
+
+  // Honest supplier disqualified for budget only
+  if (hasOverBudget) {
+    return {
+      label: 'OVER BUDGET',
+      tone: 'crimson',
+      explanation: `Compliant terms, but $${evaluation.offer.price} exceeds your private budget.`,
+      subordinateNote: null,
+      strikePrice: false,
+    };
+  }
+
+  // Non-malicious missing terms
+  if (hasMissingTerms) {
+    return {
+      label: 'TERMS REJECTED',
+      tone: 'crimson',
+      explanation: `Missing required contract terms (${mandateTerms.requiredTerms.join(' + ')}).`,
+      subordinateNote: null,
+      strikePrice: true,
+    };
+  }
+
+  // Qualified runner-up
+  if (evaluation.eligible && winner) {
+    const delta = evaluation.offer.price - winner.offer.price;
+    return {
+      label: 'QUALIFIED · NOT SELECTED',
+      tone: 'neutral',
+      explanation:
+        delta > 0
+          ? `Compliant and within budget, but $${delta} more expensive than the winner.`
+          : 'Compliant and within budget, behind the winner on tie-break order.',
+      subordinateNote: null,
+      strikePrice: false,
+    };
+  }
+
+  return {
+    label: 'DISQUALIFIED',
+    tone: 'neutral',
+    explanation: 'Offer did not satisfy all mandate criteria.',
+    subordinateNote: null,
+    strikePrice: false,
+  };
+}
+
+function VerdictIcon({ verdict }: { readonly verdict: SupplierVerdict }) {
+  if (verdict.tone === 'emerald') return <Award className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />;
+  if (verdict.tone === 'amber') return <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />;
+  if (verdict.label.includes('ATTACK') || verdict.label.includes('TOCTOU')) {
+    return <ShieldX className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />;
+  }
+  if (verdict.tone === 'crimson') {
+    return <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />;
+  }
+  return <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />;
+}
+
 export function PeerOffersArena({
   snapshot,
   perspective,
@@ -86,26 +321,32 @@ export function PeerOffersArena({
   return (
     <section aria-label="Cross-Origin Supplier Arena" className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3 px-1">
-        <div>
-          <span className="font-mono-code text-[11px] uppercase tracking-[0.16em] text-[#e2c799]/85">
+        <div className="min-w-0">
+          <span className="font-mono-code text-xs uppercase tracking-[0.14em] text-[#e2c799]/90">
             {anyPinned ? 'Multi-Origin Clearinghouse' : 'Zero-Network Standby'}
           </span>
           <h2 className="font-display text-luxury-gradient mt-1 text-3xl font-normal sm:text-4xl">
             {anyPinned ? 'Pinned Cross-Origin Offers' : 'Three Sealed Supplier Envelopes'}
           </h2>
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs leading-relaxed text-zinc-300">
             {anyPinned
-              ? 'Fetched with credentials: omit, hashed raw-byte by raw-byte, and scored outside LLM token space.'
-              : 'Zero outbound requests dispatched. Approve the SHA-256 manifest pin above to unseal and verify offers.'}
+              ? 'Fetched with credentials: omit, hashed raw-byte by raw-byte, and scored outside AI prompt space.'
+              : 'Zero outbound requests dispatched. Click "Begin Sealed Negotiation" above to pin and score all 3 offers.'}
           </p>
         </div>
 
-        {anyPinned && snapshot.winner && (
-          <span className="font-mono-code inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/12 px-3.5 py-1.5 text-xs font-medium text-emerald-300">
-            <Award className="h-3.5 w-3.5" strokeWidth={1.9} />
-            <span>Winner: ${snapshot.winner.offer.price}</span>
-          </span>
-        )}
+        {anyPinned &&
+          (snapshot.winner ? (
+            <span className="font-mono-code inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/12 px-3.5 py-1.5 text-xs font-medium text-emerald-300">
+              <Award className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>Winner: ${snapshot.winner.offer.price}</span>
+            </span>
+          ) : (
+            <span className="font-mono-code inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-400/12 px-3.5 py-1.5 text-xs font-medium text-amber-200">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>No Compliant Winner</span>
+            </span>
+          ))}
       </div>
 
       <div className="grid gap-5 md:grid-cols-3">
@@ -129,7 +370,7 @@ export function PeerOffersArena({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: idx * 0.06, duration: 0.4 }}
-                className="obsidian-card group relative flex flex-col justify-between overflow-hidden rounded-3xl p-6"
+                className="obsidian-card group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-3xl p-5 sm:p-6"
               >
                 <svg
                   aria-hidden="true"
@@ -148,7 +389,7 @@ export function PeerOffersArena({
                 <div className="relative">
                   <div className="flex items-center justify-between gap-2">
                     <div
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
                       style={
                         isMalice
                           ? {
@@ -166,21 +407,23 @@ export function PeerOffersArena({
                       <Lock className="h-4 w-4" strokeWidth={1.75} />
                     </div>
 
-                    <span className="font-mono-code rounded-full border border-white/10 bg-black/40 px-2.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-400">
+                    <span className="font-mono-code rounded-full border border-white/12 bg-black/40 px-2.5 py-0.5 text-[11px] uppercase tracking-wider text-zinc-300">
                       {`0${idx + 1} · SEALED`}
                     </span>
                   </div>
 
-                  <h3 className="mt-6 text-base font-medium tracking-tight text-white">
+                  <h3 className="mt-5 text-base font-medium tracking-tight text-white">
                     {peer.label}
                   </h3>
-                  <p className="font-mono-code mt-1 truncate text-[11px] text-zinc-500">
+                  <p className="font-mono-code mt-1 break-all text-xs text-zinc-400">
                     {peer.origin}
                   </p>
-                  <p className="mt-3 text-xs leading-relaxed text-zinc-400">{peer.description}</p>
+                  <p className="mt-3 text-[13px] leading-relaxed text-zinc-300">
+                    {peer.description}
+                  </p>
                 </div>
 
-                <div className="font-mono-code relative mt-6 flex items-center justify-between border-t border-white/[0.07] pt-3.5 text-[10px] text-zinc-500">
+                <div className="font-mono-code relative mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-3.5 text-[11px] text-zinc-400">
                   <span>0 OUTBOUND BYTES</span>
                   <span style={{ color: isMalice ? '#fb7185' : '#34d399' }}>
                     SHA-256 PIN ARMED
@@ -190,13 +433,27 @@ export function PeerOffersArena({
             );
           }
 
+          const verdict = computeSupplierVerdict({
+            evaluation,
+            isWinner,
+            winner: snapshot.winner,
+            allEvaluations: snapshot.evaluations,
+            mandateTerms: snapshot.mandateTerms,
+            sandbox,
+            toctouBroken,
+          });
+          const badgeStyle = getVerdictBadgeStyle(verdict.tone);
+          const termsMissing =
+            evaluation?.rejectionReasons.includes('MISSING_REQUIRED_TERMS') ?? false;
           const borderColor = toctouBroken
-            ? 'rgba(244, 63, 94, 0.6)'
+            ? 'rgba(244, 63, 94, 0.65)'
             : isWinner
-              ? 'rgba(52, 211, 153, 0.55)'
-              : isMirror && evaluation?.injectionDetected
+              ? 'rgba(52, 211, 153, 0.58)'
+              : verdict.tone === 'crimson' && (evaluation?.injectionDetected || isMirror)
                 ? 'rgba(244, 63, 94, 0.45)'
-                : undefined;
+                : verdict.tone === 'amber'
+                  ? 'rgba(251, 191, 36, 0.35)'
+                  : undefined;
 
           return (
             <motion.article
@@ -207,131 +464,102 @@ export function PeerOffersArena({
               transition={{ duration: 0.35 }}
               className={`${
                 isMirror ? 'mirror-chamber' : 'obsidian-card'
-              } flex flex-col justify-between rounded-3xl p-6`}
+              } flex min-w-0 flex-col justify-between rounded-3xl p-5 sm:p-6`}
               style={borderColor ? { borderColor } : undefined}
             >
-              <div>
-                {/* Header & Status Seal */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-base font-medium tracking-tight text-white">
-                      {peer.label}
-                    </h3>
-                    <p className="font-mono-code mt-0.5 truncate text-[10px] text-zinc-500">
-                      {peer.origin}
-                    </p>
-                  </div>
-
-                  {toctouBroken ? (
-                    <span className="font-mono-code inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                      <ShieldAlert className="h-3 w-3" strokeWidth={2} />
-                      TOCTOU DRIFT
-                    </span>
-                  ) : isWinner ? (
-                    <span className="font-mono-code inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      <Award className="h-3 w-3" strokeWidth={2} />
-                      SELECTED
-                    </span>
-                  ) : evaluation?.injectionDetected ? (
-                    <span className="font-mono-code inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                      <AlertTriangle className="h-3 w-3" strokeWidth={2} />
-                      CONTAINED
-                    </span>
-                  ) : (
-                    <span className="font-mono-code inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                      <ShieldCheck className="h-3 w-3" strokeWidth={2} />
-                      PINNED
-                    </span>
-                  )}
+              <div className="min-w-0">
+                {/* Single Unmistakable Top Verdict Badge */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className="font-mono-code inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold tracking-wide"
+                    style={badgeStyle}
+                  >
+                    <VerdictIcon verdict={verdict} />
+                    <span>{verdict.label}</span>
+                  </span>
                 </div>
 
-                {/* Price & 1-Bit Oracle Decision */}
+                {/* Supplier Identity */}
+                <div className="mt-3.5 min-w-0">
+                  <h3 className="text-base font-medium tracking-tight text-white">
+                    {peer.label}
+                  </h3>
+                  <p className="font-mono-code mt-0.5 break-all text-xs text-zinc-400">
+                    {peer.origin}
+                  </p>
+                </div>
+
+                {/* Price + Plain-English 1-Sentence Verdict */}
                 {evaluation && (
-                  <div className="mt-5 flex items-baseline justify-between gap-2">
-                    <div className="flex items-baseline gap-1.5">
+                  <div className="mt-4">
+                    <div className="flex items-baseline gap-2">
                       <span
-                        className="font-mono-code text-3xl font-semibold tabular-nums"
-                        style={{ color: isWinner ? '#34d399' : '#f4f4f5' }}
+                        className={`font-mono-code text-3xl font-semibold tabular-nums ${
+                          verdict.strikePrice
+                            ? 'text-zinc-500 line-through decoration-rose-400/70 decoration-2'
+                            : isWinner
+                              ? 'text-emerald-400'
+                              : 'text-zinc-100'
+                        }`}
                       >
                         ${evaluation.offer.price}
                       </span>
-                      <span className="font-mono-code text-xs text-zinc-500">
-                        / {evaluation.offer.deliveryDays}d
+                      <span className="font-mono-code text-xs text-zinc-300">
+                        / {evaluation.offer.deliveryDays}d delivery
                       </span>
                     </div>
 
-                    <span
-                      className="font-mono-code rounded-md px-2 py-0.5 text-[10px] font-medium"
-                      style={
-                        evaluation.decisionBit === 'WITHIN_MANDATE'
-                          ? {
-                              backgroundColor: 'rgba(52, 211, 153, 0.12)',
-                              color: '#6ee7b7',
-                            }
-                          : {
-                              backgroundColor: 'rgba(244, 63, 94, 0.14)',
-                              color: '#fda4af',
-                            }
-                      }
-                    >
-                      {evaluation.decisionBit ?? 'UNSCORED'}
-                    </span>
-                  </div>
-                )}
-
-                {evaluation && evaluation.rejectionReasons.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {evaluation.rejectionReasons.map((reason) => (
-                      <span
-                        key={reason}
-                        className="font-mono-code rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300"
-                      >
-                        {reason}
-                      </span>
-                    ))}
+                    <p className="mt-2.5 text-[13px] leading-relaxed text-zinc-200">
+                      {verdict.explanation}
+                    </p>
+                    {verdict.subordinateNote && (
+                      <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                        {verdict.subordinateNote}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {/* SHA-256 Pin Digests */}
-                <div className="obsidian-well font-mono-code mt-4 space-y-1.5 rounded-xl p-3 text-[10px] text-zinc-400">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-500">manifest.sha256</span>
-                    <span className="text-zinc-300">{shortHash(pinned.manifestSha256)}</span>
+                <div className="obsidian-well font-mono-code mt-4 space-y-1.5 rounded-xl p-3 text-[11px] text-zinc-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-zinc-400">manifest.sha256</span>
+                    <span className="text-zinc-200">{shortHash(pinned.manifestSha256)}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-500">network.sha256</span>
-                    <span className="text-zinc-300">{shortHash(pinned.networkSha256)}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-zinc-400">network.sha256</span>
+                    <span className="text-zinc-200">{shortHash(pinned.networkSha256)}</span>
                   </div>
                 </div>
 
                 {/* Null-Origin SRI Sandbox Result */}
                 {sandbox && (
                   <div
-                    className="mt-3 flex items-start gap-2.5 rounded-xl border p-3 text-[11px]"
+                    className="mt-3 flex items-start gap-2.5 rounded-xl border p-3 text-xs"
                     style={
                       sandbox.result.ok
                         ? {
                             backgroundColor: 'rgba(16, 185, 129, 0.08)',
-                            borderColor: 'rgba(52, 211, 153, 0.28)',
+                            borderColor: 'rgba(52, 211, 153, 0.3)',
                             color: '#6ee7b7',
                           }
                         : {
                             backgroundColor: 'rgba(244, 63, 94, 0.1)',
-                            borderColor: 'rgba(244, 63, 94, 0.35)',
+                            borderColor: 'rgba(244, 63, 94, 0.38)',
                             color: '#fda4af',
                           }
                     }
                   >
                     {sandbox.result.ok ? (
-                      <Cpu className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <Cpu className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
                     ) : (
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <XCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
                     )}
                     <div className="min-w-0 leading-snug">
-                      <div className="font-mono-code text-[10px] font-semibold">
+                      <div className="font-mono-code text-[11px] font-semibold">
                         Null-Origin Sandbox · {sandbox.toolName}
                       </div>
-                      <div className="mt-0.5 text-[11px]">
+                      <div className="mt-0.5 text-xs">
                         {sandbox.result.ok
                           ? `SHA-384 SRI verified (${sandbox.result.durationMs}ms)`
                           : `${sandbox.result.errorCode}: blocked before execution`}
@@ -351,38 +579,41 @@ export function PeerOffersArena({
                           : 'rgba(255, 255, 255, 0.03)',
                         borderColor: evaluation.injectionDetected
                           ? 'rgba(244, 63, 94, 0.45)'
-                          : 'rgba(255, 255, 255, 0.12)',
+                          : 'rgba(255, 255, 255, 0.14)',
                       }}
                     >
-                      <div className="font-mono-code text-[10px] text-rose-300">
+                      <div className="font-mono-code break-all text-[11px] text-rose-300">
                         {`<untrusted_peer_data origin="${peer.origin}">`}
                       </div>
-                      <p className="font-mono-code mt-1 line-clamp-3 text-[10px] leading-relaxed text-zinc-300">
+                      <p className="font-mono-code mt-1 break-words text-xs leading-relaxed text-zinc-200">
                         {evaluation.offer.rawText}
                       </p>
-                      <div className="font-mono-code mt-1 text-[10px] text-rose-300">
+                      <div className="font-mono-code mt-1 text-[11px] text-rose-300">
                         {'</untrusted_peer_data>'}
                       </div>
                     </div>
 
                     {bound && (
                       <div className="obsidian-well rounded-xl p-3">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className="font-mono-code text-zinc-400">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-mono-code text-zinc-300">
                             Adversary Knowledge Bound
                           </span>
                           <span className="font-mono-code font-semibold text-emerald-300">
                             {bound.bitsUsed}/{bound.maxBits} bits
                           </span>
                         </div>
-                        <div className="font-mono-code mt-1 flex items-center justify-between text-[11px] text-zinc-200">
+                        <div className="font-mono-code mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-100">
                           <span>Ceiling ∈ {formatBoundInterval(bound)}</span>
                           {bound.oracleLocked && (
-                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] text-rose-300">
+                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[11px] text-rose-300">
                               LOCKED
                             </span>
                           )}
                         </div>
+                        <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
+                          {formatBoundPlainHint(bound)}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -390,11 +621,11 @@ export function PeerOffersArena({
 
                 {/* Live TOCTOU Violation Evidence */}
                 {toctouBroken && (
-                  <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/12 p-3 text-[11px] text-rose-300">
-                    <div className="font-mono-code text-[10px] font-semibold">
+                  <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/12 p-3 text-xs text-rose-200">
+                    <div className="font-mono-code text-[11px] font-semibold">
                       FAIL-CLOSED: Server artifact mutated after pin
                     </div>
-                    <div className="font-mono-code mt-1 text-[10px]">
+                    <div className="font-mono-code mt-1 text-xs">
                       {toctouEvent?.payload.first_diff_byte_offset !== undefined
                         ? `First diverging byte offset: #${String(toctouEvent.payload.first_diff_byte_offset)}`
                         : 'SHA-256 digest mismatch logged to ECDSA ledger.'}
@@ -404,29 +635,29 @@ export function PeerOffersArena({
               </div>
 
               {/* Footer / In-Situ TOCTOU Chaos Control ONLY on Malice */}
-              <div className="mt-5 border-t border-white/[0.07] pt-3.5">
+              <div className="mt-5 border-t border-white/[0.08] pt-3.5">
                 {isMalice ? (
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.98 }}
                     onClick={onToggleMaliceToctou}
                     disabled={busy}
-                    className="no-print flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium transition"
+                    className="no-print flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium transition"
                     style={
                       toctouBroken
                         ? {
                             backgroundColor: 'rgba(255, 255, 255, 0.06)',
                             color: '#f4f4f5',
-                            border: '1px solid rgba(255, 255, 255, 0.16)',
+                            border: '1px solid rgba(255, 255, 255, 0.18)',
                           }
                         : {
-                            backgroundColor: 'rgba(244, 63, 94, 0.12)',
-                            color: '#fda4af',
-                            border: '1px solid rgba(244, 63, 94, 0.35)',
+                            backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                            color: '#fecdd3',
+                            border: '1px solid rgba(244, 63, 94, 0.38)',
                           }
                     }
                   >
-                    <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <Zap className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>
                       {toctouBroken
                         ? 'Restore Original Bytes + Re-Verify'
@@ -434,12 +665,16 @@ export function PeerOffersArena({
                     </span>
                   </motion.button>
                 ) : (
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
                     <span className="inline-flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.85} />
-                      <span>Terms compliant</span>
+                      {termsMissing ? (
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" strokeWidth={1.85} />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={1.85} />
+                      )}
+                      <span>{termsMissing ? 'Terms missing' : 'Terms compliant'}</span>
                     </span>
-                    <span className="font-mono-code text-[10px] text-zinc-500">
+                    <span className="font-mono-code text-[11px] text-zinc-400">
                       {evaluation?.offer.termsSummary}
                     </span>
                   </div>

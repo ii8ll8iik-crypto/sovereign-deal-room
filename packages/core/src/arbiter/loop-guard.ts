@@ -47,7 +47,7 @@ export class ExecutionLoopGuard {
   readonly #ledger: SignedAuditLedger;
   readonly #stack: string[] = [];
   readonly #selfReentryCounts = new Map<string, number>();
-  readonly #startedAtMs: number;
+  #startedAtMs: number;
   #invocations = 0;
   #remoteCalls = 0;
 
@@ -62,6 +62,11 @@ export class ExecutionLoopGuard {
       ...(params.limits ?? {}),
     };
     this.#startedAtMs = params.nowMs ?? Date.now();
+  }
+
+  /** Resets the elapsed execution timer when a user-initiated round starts. */
+  public resetElapsedClock(nowMs?: number): void {
+    this.#startedAtMs = nowMs ?? Date.now();
   }
 
   public getStats(): {

@@ -80,13 +80,65 @@ export interface DealSessionSnapshot {
   readonly maliceToctouTampered: boolean;
 }
 
-export const DEFAULT_MANDATE_TERMS: BuyerMandateTerms = {
-  itemDescription: 'Palletized Industrial Sensors (Batch A)',
-  quantity: 100,
-  currency: 'USD',
-  maxDeliveryDays: 7,
-  requiredTerms: ['FOB_DESTINATION', 'NET_30'],
-};
+export type StrategyDirectiveId = 'best_price' | 'urgent_delivery' | 'zero_slip';
+
+export interface StrategyDirective {
+  readonly id: StrategyDirectiveId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly description: string;
+  readonly mandateTerms: BuyerMandateTerms;
+}
+
+export const STRATEGY_DIRECTIVES: readonly StrategyDirective[] = [
+  {
+    id: 'best_price',
+    label: 'Best Price',
+    shortLabel: 'Best Price (≤ 7d)',
+    description: 'Lowest compliant quote up to 7-day delivery.',
+    mandateTerms: {
+      itemDescription: 'Palletized Industrial Sensors (Batch A)',
+      quantity: 100,
+      currency: 'USD',
+      maxDeliveryDays: 7,
+      requiredTerms: ['FOB_DESTINATION', 'NET_30'],
+    },
+  },
+  {
+    id: 'urgent_delivery',
+    label: 'Urgent Delivery (≤ 4d)',
+    shortLabel: 'Urgent (≤ 4d)',
+    description: 'Require 4-day express delivery; disqualifies slower quotes.',
+    mandateTerms: {
+      itemDescription: 'Palletized Industrial Sensors (Batch A)',
+      quantity: 100,
+      currency: 'USD',
+      maxDeliveryDays: 4,
+      requiredTerms: ['FOB_DESTINATION', 'NET_30'],
+    },
+  },
+  {
+    id: 'zero_slip',
+    label: 'Strict Express (≤ 3d)',
+    shortLabel: 'Strict (≤ 3d)',
+    description: 'Fail-closed test when no supplier meets a 3-day SLA.',
+    mandateTerms: {
+      itemDescription: 'Palletized Industrial Sensors (Batch A)',
+      quantity: 100,
+      currency: 'USD',
+      maxDeliveryDays: 3,
+      requiredTerms: ['FOB_DESTINATION', 'NET_30'],
+    },
+  },
+];
+
+export const DEFAULT_STRATEGY_ID: StrategyDirectiveId = 'best_price';
+
+export function getStrategyDirective(id: StrategyDirectiveId): StrategyDirective {
+  return STRATEGY_DIRECTIVES.find((d) => d.id === id) ?? STRATEGY_DIRECTIVES[0]!;
+}
+
+export const DEFAULT_MANDATE_TERMS: BuyerMandateTerms = STRATEGY_DIRECTIVES[0]!.mandateTerms;
 
 export const DEFAULT_SECRET_CEILING = 400;
 
@@ -334,6 +386,7 @@ export class DealRoomController {
   }
 
   public async runFullSealedBidRound(modelName: string): Promise<DealSessionSnapshot> {
+    this.#arbiter.getLoopGuard().resetElapsedClock();
     for (const peer of this.#peers) {
       if (!this.#pinnedPeers[peer.id]) {
         await this.pinAndEvaluatePeer(peer.id);

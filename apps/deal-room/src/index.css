@@ -219,8 +219,19 @@ body {
   animation: mirror-light-sweep 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.safe-top {
+  padding-top: max(1.25rem, env(safe-area-inset-top));
+}
+
 .safe-bottom {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-mirror-sweep {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 @media print {
@@ -237,10 +248,14 @@ body {
     border: 1px solid #d4d4d8 !important;
     box-shadow: none !important;
   }
+  .print-clean::before {
+    display: none !important;
+  }
   .print-clean * {
     color: #111111 !important;
     border-color: #d4d4d8 !important;
     background: transparent !important;
+    box-shadow: none !important;
   }
 }
 

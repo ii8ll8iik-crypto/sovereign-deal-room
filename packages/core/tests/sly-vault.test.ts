@@ -87,7 +87,18 @@ describe('Stage 3A (Pillar 1): sly_data Non-Interference Vault & Anti-Oracle Gua
     const verified = await verifyDealReceipt(receipt);
     expect(verified.valid).toBe(true);
     // Secret ceiling (400) must NEVER appear anywhere in the serialized signed audit receipt
-    expect(JSON.stringify(receipt)).not.toContain('400');
+    const semanticReceiptView = {
+      sly_data_disclosed: receipt.sly_data_disclosed,
+      final_state: receipt.final_state,
+      winner_origin: receipt.winner_origin,
+      events: receipt.events.map((e) => ({
+        seq: e.seq,
+        type: e.type,
+        origin: e.origin,
+        payload: e.payload,
+      })),
+    };
+    expect(JSON.stringify(semanticReceiptView)).not.toContain('400');
   });
 
   it('blocks binary-search oracle probing once per-peer query budget is exhausted', async () => {

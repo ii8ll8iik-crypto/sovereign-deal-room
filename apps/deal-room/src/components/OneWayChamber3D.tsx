@@ -337,7 +337,12 @@ export function OneWayChamber3D({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    let isNarrowMobile = window.innerWidth < 768;
+    const applyPixelRatio = () => {
+      const cap = window.innerWidth < 768 ? 1.75 : 2;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+    };
+    applyPixelRatio();
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.16;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -353,6 +358,8 @@ export function OneWayChamber3D({
     const BASE_CAM_X = 0;
     const BASE_CAM_Y = 0.12;
     const BASE_CAM_Z = 9.05;
+    let restCamZ = BASE_CAM_Z;
+    let mobileHeroScaleCap = 1.06;
     camera.position.set(BASE_CAM_X, BASE_CAM_Y, BASE_CAM_Z);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -828,28 +835,42 @@ export function OneWayChamber3D({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       const aspect = w / h;
+      isNarrowMobile = w < 768;
+      applyPixelRatio();
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
 
-      const halfH = Math.tan(THREE.MathUtils.degToRad(34 / 2)) * BASE_CAM_Z;
+      restCamZ = isNarrowMobile && aspect < 0.85 ? 10.6 : BASE_CAM_Z;
+      const halfH = Math.tan(THREE.MathUtils.degToRad(34 / 2)) * restCamZ;
       const halfW = halfH * aspect;
 
       if (w >= 1024) {
         restStageX = Math.min(2.14, Math.max(1.42, halfW * 0.43));
         restStageY = 0.0;
         restStageScale = Math.min(1.0, Math.max(0.84, halfW / 4.25));
+        mobileHeroScaleCap = 1.06;
         KEY_REST_POS.set(-2.52, FLOOR_Y + 0.06, 0.18);
+      } else if (isNarrowMobile) {
+        restStageX = 0;
+        // Tuck the vault cleanly into the lower viewport zone below mobile headline/CTA
+        const isShortPortrait = h < 720;
+        restStageY = isShortPortrait ? -1.62 : -1.48;
+        restStageScale = Math.min(0.66, Math.max(0.48, (halfW * 0.9) / 2.05));
+        mobileHeroScaleCap = Math.min(1.06, Math.max(restStageScale, (halfW * 0.84) / 1.44));
+        KEY_REST_POS.set(-1.52, FLOOR_Y + 0.08, 0.62);
       } else {
         restStageX = 0;
-        restStageY = -0.92;
+        restStageY = -1.06;
         restStageScale = Math.min(0.72, Math.max(0.55, halfW / 2.7));
+        mobileHeroScaleCap = 1.06;
         KEY_REST_POS.set(-1.85, FLOOR_Y + 0.06, 0.3);
       }
 
       if (!unlockingRef.current) {
         vaultStageGroup.position.set(restStageX, restStageY, 0);
         vaultStageGroup.scale.setScalar(restStageScale);
+        camera.position.z = restCamZ;
       }
     };
     computeResponsiveLayout();
@@ -976,7 +997,9 @@ export function OneWayChamber3D({
           unlockStartStagePos.y * (1 - centerT),
           0,
         );
-        const targetHeroScale = Math.max(unlockStartStageScale, 1.06);
+        const targetHeroScale = isNarrowMobile
+          ? mobileHeroScaleCap
+          : Math.max(unlockStartStageScale, 1.06);
         vaultStageGroup.scale.setScalar(
           unlockStartStageScale + (targetHeroScale - unlockStartStageScale) * centerT,
         );
@@ -1052,7 +1075,7 @@ export function OneWayChamber3D({
         const approachRaw = clamp01((tSec - 1.16) / 0.88);
         const approachT = 1 - Math.pow(1 - approachRaw, 2.15);
         const holdCreepT = smoothstep(2.02, 2.28, tSec);
-        const camZ = BASE_CAM_Z - insertT * 0.58 - approachT * (BASE_CAM_Z - 0.58 - 2.48) - holdCreepT * 0.06;
+        const camZ = restCamZ - insertT * 0.58 - approachT * (restCamZ - 0.58 - 2.48) - holdCreepT * 0.06;
         const plaqueWorldY = (VAULT_CENTER_Y - 0.188) * targetHeroScale;
         const yBlend = smoothstep(0.42, 1.55, tSec);
         const camY = BASE_CAM_Y * (1 - yBlend) + plaqueWorldY * yBlend;
@@ -1077,7 +1100,7 @@ export function OneWayChamber3D({
 
           vaultStageGroup.position.set(restStageX, restStageY, 0);
           vaultStageGroup.scale.setScalar(restStageScale);
-          camera.position.set(BASE_CAM_X, BASE_CAM_Y, BASE_CAM_Z);
+          camera.position.set(BASE_CAM_X, BASE_CAM_Y, restCamZ);
 
           leftDoorGroup.position.x = 0;
           rightDoorGroup.position.x = 0;
@@ -1141,7 +1164,7 @@ export function OneWayChamber3D({
 
         camera.position.x += (targetCamX - camera.position.x) * 0.05;
         camera.position.y += (targetCamY - camera.position.y) * 0.05;
-        const armedCamZ = BASE_CAM_Z - easedArm * 0.36;
+        const armedCamZ = restCamZ - easedArm * 0.36;
         camera.position.z += (armedCamZ - camera.position.z) * 0.07;
         camera.lookAt(0, 0, 0);
       }

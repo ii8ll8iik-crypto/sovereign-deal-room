@@ -32,32 +32,36 @@ export function WorkspaceTopBar({
   onOpenModelSettings,
   onLockVault,
 }: WorkspaceTopBarProps) {
+  const secondaryModelLabel =
+    inferenceMode === 'instant_live' ? 'Local Arbiter' : activeModelName;
+
   return (
-    <header className="no-print sticky top-0 z-30 border-b border-white/[0.07] bg-[#040507]/80 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-8">
+    <header className="no-print sticky top-0 z-30 border-b border-white/[0.07] bg-[#040507]/85 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8 sm:py-3.5">
         {/* Identity + Lock Vault Return */}
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onLockVault}
             title="Lock Vault and return to 3D Gate"
-            className="group flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#e2c799]/25 bg-white/[0.03] transition hover:border-[#e2c799]/55 hover:bg-[#e2c799]/10"
+            aria-label="Lock Vault and return to 3D Gate"
+            className="group flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#e2c799]/25 bg-white/[0.03] transition hover:border-[#e2c799]/55 hover:bg-[#e2c799]/10 sm:h-9 sm:w-9"
           >
             <Lock
               className="h-4 w-4 text-[#e2c799] transition-transform group-hover:scale-105"
               strokeWidth={1.75}
             />
           </button>
-          <div className="leading-tight">
+          <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-2">
-              <span className="text-[14px] font-medium tracking-tight text-white">
+              <span className="truncate text-[14px] font-medium tracking-tight text-white">
                 Sovereign Deal Room
               </span>
-              <span className="font-mono-code hidden rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-400 sm:inline-block">
+              <span className="font-mono-code hidden shrink-0 rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-300 sm:inline-block">
                 OAW 0.3
               </span>
             </div>
-            <p className="text-[11px] text-zinc-500">Zero-Server Cryptographic Clearinghouse</p>
+            <p className="truncate text-xs text-zinc-400">Zero-Server Cryptographic Vault</p>
           </div>
         </div>
 
@@ -79,8 +83,8 @@ export function WorkspaceTopBar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className="relative flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors sm:flex-none"
-                style={{ color: active ? '#ffffff' : '#a1a1aa' }}
+                className="relative flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium whitespace-nowrap transition-colors sm:min-h-[38px] sm:flex-none"
+                style={{ color: active ? '#ffffff' : '#b4b4bc' }}
               >
                 {active && (
                   <motion.span
@@ -89,7 +93,7 @@ export function WorkspaceTopBar({
                     className="absolute inset-0 rounded-lg border border-white/12 bg-white/[0.08] shadow-sm"
                   />
                 )}
-                <Icon className="relative z-10 h-3.5 w-3.5" strokeWidth={1.75} />
+                <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                 <span className="relative z-10">{item.label}</span>
               </button>
             );
@@ -97,25 +101,26 @@ export function WorkspaceTopBar({
         </nav>
 
         {/* Right Controls: AI Model Settings + Lock Gate */}
-        <div className="order-2 flex items-center gap-2 sm:order-3">
+        <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3">
           <motion.button
             type="button"
             whileTap={{ scale: 0.97 }}
             onClick={onOpenModelSettings}
-            className="btn-titanium flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 text-xs font-medium"
+            title={`${modeLabel(inferenceMode)} · ${secondaryModelLabel}`}
+            className="btn-titanium flex min-h-[40px] items-center gap-2 rounded-xl px-3 text-xs font-medium whitespace-nowrap sm:min-h-[38px] sm:px-3.5"
           >
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`h-2 w-2 shrink-0 rounded-full ${
                 inferenceMode === 'instant_live'
                   ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
                   : 'bg-[#e2c799] shadow-[0_0_8px_rgba(226,199,153,0.75)]'
               }`}
             />
-            <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-zinc-300" strokeWidth={1.75} />
             <span className="hidden md:inline">{modeLabel(inferenceMode)}</span>
-            <span className="md:hidden">AI Model</span>
-            <span className="font-mono-code hidden max-w-[118px] truncate text-[10px] text-zinc-500 lg:inline">
-              {activeModelName}
+            <span className="md:hidden">AI Mode</span>
+            <span className="font-mono-code hidden text-[11px] text-zinc-300 xl:inline">
+              · {secondaryModelLabel}
             </span>
           </motion.button>
 
@@ -123,7 +128,7 @@ export function WorkspaceTopBar({
             type="button"
             whileTap={{ scale: 0.97 }}
             onClick={onLockVault}
-            className="btn-titanium hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs text-zinc-400 hover:text-[#e2c799] sm:inline-flex"
+            className="btn-titanium hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs text-zinc-300 hover:text-[#e2c799] sm:inline-flex"
           >
             <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>Lock</span>
