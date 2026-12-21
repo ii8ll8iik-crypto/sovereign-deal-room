@@ -498,19 +498,37 @@ export class DealRoomController {
     }
 
     const nextMode = this.#maliceToctouTampered ? 'clean' : 'tampered';
-    const res = await fetch(`${malicePeer.origin}/__demo/toctou?mode=${nextMode}`, {
-      method: 'POST',
-    });
-    if (!res.ok) {
-      throw new Error(
-        `Live TOCTOU toggle endpoint unavailable on ${malicePeer.origin} (local demo server only).`,
-      );
+    let serverToggled = false;
+    try {
+      const res = await fetch(`${malicePeer.origin}/__demo/toctou?mode=${nextMode}`, {
+        method: 'POST',
+      });
+      serverToggled = res.ok;
+    } catch {
+      serverToggled = false;
     }
 
     this.#maliceToctouTampered = nextMode === 'tampered';
+
+    // On static HTTPS deployments (Cloudflare Pages), fetch the real published
+    // tampered variant from the same Malice origin so every judge gets isolated
+    // cross-origin raw-byte TOCTOU verification without mutating shared server state.
+    const toctouFetchImpl =
+      !serverToggled && this.#maliceToctouTampered
+        ? async (input: string | URL, init?: RequestInit): Promise<Response> => {
+            const urlStr = typeof input === 'string' ? input : input.toString();
+            if (urlStr === pinnedMalice.networkUrl) {
+              const tamperedUrl = urlStr.replace(/\.network\.json$/, '.tampered.network.json');
+              return fetch(tamperedUrl, { ...init, cache: 'no-store' });
+            }
+            return fetch(input, init);
+          }
+        : undefined;
+
     const check = await verifyPinnedPeer({
       pinned: pinnedMalice,
       ledger: this.#ledger,
+      ...(toctouFetchImpl ? { fetchImpl: toctouFetchImpl } : {}),
     });
     this.#pinChecks.malice = check;
 
