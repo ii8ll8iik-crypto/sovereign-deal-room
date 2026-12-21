@@ -951,6 +951,7 @@ export function OneWayChamber3D({
     const unlockStartStagePos = new THREE.Vector3();
     let unlockStartStageScale = 1.0;
     let unlockStarted = false;
+    let unlockStartMs = 0;
 
     let animId = 0;
     let elapsed = 0;
@@ -978,13 +979,15 @@ export function OneWayChamber3D({
       if (unlockingRef.current) {
         if (!unlockStarted) {
           unlockStarted = true;
+          unlockStartMs = now;
           unlockStartKeyPos.copy(goldenKeyGroup.position);
           unlockStartKeyQuat.copy(goldenKeyGroup.quaternion);
           unlockStartStagePos.copy(vaultStageGroup.position);
           unlockStartStageScale = vaultStageGroup.scale.x;
         }
 
-        unlockProgress = Math.min(1, unlockProgress + dt / UNLOCK_DURATION_SEC);
+        // Wall-clock unlock progress keeps choreography exactly 2.28s across fast GPUs and slow/software WebGL
+        unlockProgress = Math.min(1, Math.max(0, (now - unlockStartMs) / (UNLOCK_DURATION_SEC * 1000)));
         if (!firedComplete) {
           onProgressRef.current?.(unlockProgress);
         }
@@ -1092,6 +1095,7 @@ export function OneWayChamber3D({
         if (unlockProgress > 0 || unlockStarted) {
           unlockProgress = 0;
           unlockStarted = false;
+          unlockStartMs = 0;
           firedComplete = false;
           firedCueInsert = false;
           firedCueTurn = false;

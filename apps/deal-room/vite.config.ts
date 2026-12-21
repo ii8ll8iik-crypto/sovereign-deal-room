@@ -56,6 +56,41 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'three-core',
+              test: /node_modules[\\/]three[\\/]build[\\/]three\.core\.js$/,
+              priority: 45,
+            },
+            {
+              name: 'three-renderer',
+              test: /node_modules[\\/]three[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'motion-vendor',
+              test: /node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/,
+              priority: 25,
+            },
+            {
+              name: 'ui-vendor',
+              test: /node_modules[\\/](lucide-react|sonner)[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

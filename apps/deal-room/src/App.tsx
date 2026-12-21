@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import { AlertCircle, ArrowRight, Lock, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
@@ -26,7 +26,11 @@ import {
   warmUpVaultAudio,
   type VaultAudioCue,
 } from './lib/vault-audio.js';
-import { OneWayChamber3D } from './components/OneWayChamber3D.js';
+const OneWayChamber3D = lazy(() =>
+  import('./components/OneWayChamber3D.js').then((mod) => ({
+    default: mod.OneWayChamber3D,
+  })),
+);
 import { WorkspaceTopBar, type WorkspaceTab } from './components/WorkspaceTopBar.js';
 import { ModelSettingsDrawer } from './components/ModelSettingsDrawer.js';
 import {
@@ -444,14 +448,23 @@ export function App() {
             <div aria-hidden="true" className="hero-film-grain absolute inset-0" />
             <div aria-hidden="true" className="hero-horizon-arc" />
 
-            {/* Unclipped Full-Viewport 3D Vault Stage */}
-            <OneWayChamber3D
-              armed={armed}
-              unlocking={unlocking}
-              onUnlockProgress={handleUnlockProgress}
-              onUnlockCue={handleUnlockCue}
-              onUnlockComplete={handleUnlockComplete}
-            />
+            {/* Unclipped Full-Viewport 3D Vault Stage (code-split chunk) */}
+            <Suspense
+              fallback={
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none fixed inset-0 z-10 bg-[#050507]"
+                />
+              }
+            >
+              <OneWayChamber3D
+                armed={armed}
+                unlocking={unlocking}
+                onUnlockProgress={handleUnlockProgress}
+                onUnlockCue={handleUnlockCue}
+                onUnlockComplete={handleUnlockComplete}
+              />
+            </Suspense>
 
             <motion.header
               animate={{ opacity: unlocking ? 0 : 1, y: unlocking ? -12 : 0 }}

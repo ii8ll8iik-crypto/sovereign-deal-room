@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @sovereign-web/core test",
+    "test:e2e": "playwright test",
     "bench:adversarial": "pnpm --filter @sovereign-web/core bench:adversarial",
     "build": "pnpm -r build",
     "verify:receipt": "node scripts/verify-receipt.mjs",
@@ -21,6 +22,7 @@
     "dev:app": "pnpm --filter @sovereign-web/deal-room dev"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
