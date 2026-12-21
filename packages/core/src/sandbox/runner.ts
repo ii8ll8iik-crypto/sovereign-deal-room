@@ -53,6 +53,44 @@ export function buildHardenedWorkerSource(scriptSource: string): string {
     };
   }
 
+  if (typeof self !== "undefined") {
+    var __lockTargets = [
+      "fetch",
+      "XMLHttpRequest",
+      "WebSocket",
+      "EventSource",
+      "importScripts",
+      "BroadcastChannel",
+      "WebTransport",
+      "Worker",
+      "SharedWorker"
+    ];
+    for (var __i = 0; __i < __lockTargets.length; __i++) {
+      var __k = __lockTargets[__i];
+      try {
+        Object.defineProperty(self, __k, {
+          value: __blocked(__k),
+          writable: false,
+          configurable: false
+        });
+      } catch (_) {}
+    }
+    try {
+      Object.defineProperty(self, "postMessage", {
+        value: __blocked("postMessage"),
+        writable: false,
+        configurable: false
+      });
+      if (self.navigator && typeof self.navigator.sendBeacon === "function") {
+        Object.defineProperty(self.navigator, "sendBeacon", {
+          value: __blocked("navigator.sendBeacon"),
+          writable: false,
+          configurable: false
+        });
+      }
+    } catch (_) {}
+  }
+
   var __executeUserTool = function (
     module,
     exports,

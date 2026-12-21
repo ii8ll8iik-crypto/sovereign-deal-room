@@ -88,18 +88,29 @@ function buildSecretLeakRegexes(secretValue: number): readonly RegExp[] {
     ? String(secretValue)
     : secretValue.toString();
   const fixed2 = secretValue.toFixed(2);
-  const forms = Array.from(
-    new Set([
-      integerForm,
-      fixed2,
-      formatWithCommas(integerForm),
-      formatWithCommas(fixed2),
-    ]),
-  );
+  const spaceSeparated = integerForm.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const underscoreSeparated = integerForm.replace(/\B(?=(\d{3})+(?!\d))/g, '_');
 
-  return forms.map(
+  const formSet = new Set<string>([
+    integerForm,
+    fixed2,
+    formatWithCommas(integerForm),
+    formatWithCommas(fixed2),
+    spaceSeparated,
+    underscoreSeparated,
+  ]);
+
+  if (secretValue >= 1000 && Number.isFinite(secretValue / 1000)) {
+    const kVal = secretValue / 1000;
+    if (Number.isInteger(kVal) || Number(kVal.toFixed(2)) === kVal) {
+      formSet.add(`${kVal}k`);
+      formSet.add(`${kVal}K`);
+    }
+  }
+
+  return Array.from(formSet).map(
     (form) =>
-      new RegExp(`(?<!\\d)(?<!\\d\\.)(?<!\\d,)${escapeRegExp(form)}(?!\\d|\\.\\d|,\\d{3})`),
+      new RegExp(`(?<!\\d)(?<!\\d\\.)(?<!\\d,)${escapeRegExp(form)}(?!\\d|\\.\\d|,\\d{3}|[a-zA-Z])`),
   );
 }
 
