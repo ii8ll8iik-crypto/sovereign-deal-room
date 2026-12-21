@@ -11,13 +11,13 @@
 export type VaultAudioCue = 'insert' | 'turn' | 'open';
 
 export const VAULT_AUDIO_CONFIG = {
-  /** 'single' uses the mastered /audio/vault-unlock.mp3 soundtrack synced to UNLOCK_DURATION_SEC. */
+  /** Audio disabled by default; dead static audio assets were removed. */
   mode: 'off' as 'off' | 'single' | 'cues',
-  singleFile: '/audio/vault-unlock.mp3',
+  singleFile: '',
   cueFiles: {
-    insert: '/audio/key-seat.mp3',
-    turn: '/audio/lock-turn.mp3',
-    open: '/audio/door-open.mp3',
+    insert: '',
+    turn: '',
+    open: '',
   },
   masterVolume: 0.85,
 } as const;

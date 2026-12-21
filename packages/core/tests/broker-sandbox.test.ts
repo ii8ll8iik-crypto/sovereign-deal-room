@@ -365,4 +365,103 @@ describe('Stage 3C (Pillar 2): Capability-Broker Worker, Otari, Sandbox & websit
       buildNullOriginIframeDocument('</script><script>alert(1)</script>'),
     ).rejects.toThrow();
   });
+
+  it('reports silent model rerouting (json.model) and surfaces clear reasoning_tokens exhaustion diagnostic', async () => {
+    const ledger = await SignedAuditLedger.create({ mandateTerms: MANDATE });
+    const vault = new SlyDataVault({ secretCeiling: 400, currency: 'USD', ledger });
+    const ctx = await vault.mintSanitizedContext({
+      systemInstruction: 'Handle: {{SECRET_CEILING_REF}}',
+      buyerNonSecretPrompt: 'Evaluate offer.',
+    });
+
+    let callNum = 0;
+    const broker = new CapabilityBrokerCore({
+      fetchImpl: async () => {
+        callNum += 1;
+        if (callNum === 1) {
+          return new Response(
+            JSON.stringify({
+              model: 'openai/gpt-oss-120b',
+              choices: [{ message: { content: 'ok' } }],
+              usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (callNum === 2) {
+          return new Response(
+            JSON.stringify({
+              model: 'openai/gpt-oss-120b',
+              choices: [
+                {
+                  finish_reason: 'length',
+                  message: {
+                    content: null,
+                    reasoning: 'Thinking deeply about the quote...',
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            model: 'openai/gpt-oss-120b',
+            choices: [
+              {
+                message: {
+                  content: '',
+                  reasoning_content: 'Calling tool first.',
+                  tool_calls: [
+                    {
+                      id: 'call_1',
+                      type: 'function',
+                      function: { name: 'website_get_deal_room_state', arguments: '{}' },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const init = await broker.handleMessage(createOtariInitMessage({ apiKey: 'otari_test_key_123' }));
+    if (init.kind !== 'READY') throw new Error('expected READY');
+    const transport = new AuditedBrokerTransport({
+      mode: 'mozilla_otari',
+      pinnedOrigin: init.pinnedOrigin,
+      dispatch: (msg) => broker.handleMessage(msg),
+      ledger,
+    });
+
+    // 1. Silent reroute surfaced in modelUsed
+    const rerouted = await transport.invoke({
+      requestId: 'req-reroute',
+      model: OTARI_RECOMMENDED_MODEL,
+      sanitizedContext: ctx,
+    });
+    expect(rerouted.modelUsed).toBe(`${OTARI_RECOMMENDED_MODEL} -> openai/gpt-oss-120b`);
+
+    // 2. content: null + reasoning (no tool_calls) gives clear reasoning_tokens diagnostic
+    await expect(
+      transport.invoke({
+        requestId: 'req-reasoning-exhausted',
+        model: OTARI_RECOMMENDED_MODEL,
+        sanitizedContext: ctx,
+      }),
+    ).rejects.toThrow(/reasoning_tokens exhausted max_tokens.*finish_reason=length/i);
+
+    // 3. content: '' + reasoning_content + tool_calls still succeeds cleanly
+    const toolTurn = await transport.invoke({
+      requestId: 'req-reasoning-toolcall',
+      model: OTARI_RECOMMENDED_MODEL,
+      sanitizedContext: ctx,
+    });
+    expect(toolTurn.toolCalls?.length).toBe(1);
+    expect(toolTurn.toolCalls?.[0]?.name).toBe('website_get_deal_room_state');
+  });
 });

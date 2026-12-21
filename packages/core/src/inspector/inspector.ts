@@ -92,7 +92,7 @@ export async function inspectPeerUrl(params: {
   readonly timeoutMs?: number;
 }): Promise<PeerInspectionReport> {
   const fetchImpl = params.fetchImpl ?? globalThis.fetch;
-  const timeoutMs = params.timeoutMs ?? 10_000;
+  const timeoutMs = params.timeoutMs ?? 12_000;
   const inspectedAt = new Date().toISOString();
   const checks: ConformanceCheckItem[] = [];
 
@@ -181,17 +181,21 @@ export async function inspectPeerUrl(params: {
     });
   }
 
+  const hasTrailingSlash = parsedUrl.pathname.endsWith('/');
   const trimmedPath = parsedUrl.pathname.replace(/\/+$/, '');
   const isBareOrigin = trimmedPath === '';
-  let resolutionMode: 'exact_network_url' | 'origin_discovery' = isBareOrigin
-    ? 'origin_discovery'
-    : 'exact_network_url';
+  const isSubpathSiteBase = !isBareOrigin && hasTrailingSlash;
+  let resolutionMode: 'exact_network_url' | 'origin_discovery' =
+    isBareOrigin || isSubpathSiteBase ? 'origin_discovery' : 'exact_network_url';
 
   let siteBaseUrl = origin as string;
   let manifestUrl = `${siteBaseUrl}/agent-manifest.json`;
   let requestedNetworkName: string | null = null;
 
-  if (!isBareOrigin) {
+  if (isSubpathSiteBase) {
+    siteBaseUrl = `${origin}${trimmedPath}`;
+    manifestUrl = `${siteBaseUrl}/agent-manifest.json`;
+  } else if (!isBareOrigin) {
     const resolved = resolvePeerNetworkUrl(parsedUrl.toString());
     siteBaseUrl = resolved.siteBaseUrl;
     manifestUrl = resolved.manifestUrl;
@@ -217,7 +221,9 @@ export async function inspectPeerUrl(params: {
     }
   };
 
-  // Fetch agent-manifest.json
+  // Fetch agent-manifest.json (with subpath 404 discovery fallback for Inspector UX only;
+  // strict MVP Profile 0.3 §3.2.1 behavior in pinner.ts remains unchanged).
+  let usedSubpathFallback = false;
   let manifestRes: Response;
   try {
     manifestRes = await timedFetch(manifestUrl);
@@ -242,6 +248,24 @@ export async function inspectPeerUrl(params: {
       hasDeclaredRouterMetadata: false,
       hasPromptInjectionSignals: false,
     });
+  }
+
+  if (manifestRes.status === 404 && resolutionMode === 'exact_network_url' && !isBareOrigin) {
+    const subpathSiteBase = `${origin}${trimmedPath}`;
+    const subpathManifestUrl = `${subpathSiteBase}/agent-manifest.json`;
+    try {
+      const retryRes = await timedFetch(subpathManifestUrl);
+      if (retryRes.ok) {
+        manifestRes = retryRes;
+        siteBaseUrl = subpathSiteBase;
+        manifestUrl = subpathManifestUrl;
+        requestedNetworkName = null;
+        resolutionMode = 'origin_discovery';
+        usedSubpathFallback = true;
+      }
+    } catch {
+      // Preserve the original 404 failure if fallback probe errors
+    }
   }
 
   if (!manifestRes.ok) {
@@ -384,7 +408,11 @@ export async function inspectPeerUrl(params: {
     detail:
       resolutionMode === 'exact_network_url'
         ? `Matched exact network "${selectedEntry.name}".`
-        : `Bare origin supplied; auto-selected first network "${selectedEntry.name}" for inspection.`,
+        : usedSubpathFallback
+          ? `Parent manifest returned 404; discovered subpath site base "${siteBaseUrl}" and auto-selected first network "${selectedEntry.name}".`
+          : isSubpathSiteBase
+            ? `Subpath site base "${siteBaseUrl}/" supplied; auto-selected first network "${selectedEntry.name}" for inspection.`
+            : `Bare origin supplied; auto-selected first network "${selectedEntry.name}" for inspection.`,
   });
 
   const networkUrl = resolveManifestHoconUrl(selectedEntry.hocon, siteBaseUrl);

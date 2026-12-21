@@ -155,6 +155,14 @@ function extractTokenUsage(body: unknown): {
   };
 }
 
+function extractReportedModel(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const raw = (body as { model?: unknown }).model;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function extractChatCompletionText(body: unknown): string {
   if (!body || typeof body !== 'object') {
     throw new Error('Malformed OpenAI-compatible completion payload.');
@@ -163,19 +171,49 @@ function extractChatCompletionText(body: unknown): string {
   if (!Array.isArray(choices) || choices.length === 0) {
     throw new Error('Router response contained zero choices.');
   }
-  const first = choices[0] as { message?: { content?: unknown } } | undefined;
+  const first = choices[0] as
+    | {
+        finish_reason?: unknown;
+        message?: {
+          content?: unknown;
+          reasoning?: unknown;
+          reasoning_content?: unknown;
+        };
+      }
+    | undefined;
   const content = first?.message?.content;
-  if (typeof content === 'string') {
+  const reasoning =
+    typeof first?.message?.reasoning === 'string' && first.message.reasoning.length > 0
+      ? first.message.reasoning
+      : typeof first?.message?.reasoning_content === 'string' &&
+          first.message.reasoning_content.length > 0
+        ? first.message.reasoning_content
+        : undefined;
+
+  if (typeof content === 'string' && content.length > 0) {
     return content;
   }
   if (Array.isArray(content)) {
-    return content
+    const joined = content
       .map((part) =>
         part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
           ? (part as { text: string }).text
           : '',
       )
       .join('');
+    if (joined.length > 0 || reasoning === undefined) {
+      return joined;
+    }
+  }
+  if (reasoning !== undefined) {
+    const finishHint =
+      typeof first?.finish_reason === 'string' ? ` (finish_reason=${first.finish_reason})` : '';
+    throw new Error(
+      `Model returned empty content with reasoning output — reasoning_tokens exhausted max_tokens${finishHint}. Increase max_tokens or switch to a non-reasoning model.`,
+    );
+  }
+  if (typeof content === 'string') {
+    return content;
   }
   throw new Error('Router choice message did not contain text content.');
 }
@@ -417,6 +455,11 @@ export class CapabilityBrokerCore {
 
       const routeHint = response.headers.get(NSDEPLOY_LLM_ROUTE_HEADER);
       const json: unknown = await response.json();
+      const reportedModel = extractReportedModel(json);
+      const resolvedModel =
+        reportedModel && reportedModel !== model
+          ? `${model} -> ${reportedModel}`
+          : (reportedModel ?? model);
       const toolCalls = extractChatCompletionToolCalls(json);
       const tokenUsage = extractTokenUsage(json);
       let rawText = '';
@@ -431,7 +474,7 @@ export class CapabilityBrokerCore {
       const result: GroundedBrokerInvokeResponse = {
         requestId,
         content,
-        modelUsed: routeHint ? `${model} (${routeHint})` : model,
+        modelUsed: routeHint ? `${resolvedModel} (${routeHint})` : resolvedModel,
         mode: this.#mode,
         latencyMs,
         httpStatus: response.status,
