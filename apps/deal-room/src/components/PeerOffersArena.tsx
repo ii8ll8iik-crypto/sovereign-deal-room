@@ -372,7 +372,7 @@ export function PeerOffersArena({
           ))}
       </div>
 
-      <div className="grid gap-5 md:grid-cols-3">
+      <div className="grid items-start gap-5 md:grid-cols-3">
         {snapshot.peers.map((peer, idx) => {
           const pinned = snapshot.pinnedPeers[peer.id];
           const evaluation = findEvaluation(snapshot.evaluations, peer.origin);
