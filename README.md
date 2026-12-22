@@ -18,6 +18,18 @@ Sovereign Deal Room lets a buyer negotiate across independent third-party suppli
 
 ---
 
+## Visual Showcase
+
+| Sealed-Bid Negotiation (`0 Bytes` Leaked) | Live Anti-TOCTOU & Red-Team Quarantine |
+| --- | --- |
+| ![Zero-Chatbox Sealed-Bid Arbiter](docs/showcase/01_vault_sealed_negotiation_3x2.jpg) | ![Live Anti-TOCTOU and Red-Team Quarantine](docs/showcase/02_adversarial_defenses_toctou_3x2.jpg) |
+
+| ECDSA v2.0 Receipt, OAW Conformance & TLA+ | Community Peer Auditor, Otari & Mobile |
+| --- | --- |
+| ![Signed ECDSA Receipts and TLA+ Verification](docs/showcase/03_forensic_receipt_and_tla_3x2.jpg) | ![Community Peer Auditor, Mozilla Otari and Mobile](docs/showcase/04_community_inspector_otari_3x2.jpg) |
+
+---
+
 ## Architecture
 
 ```text
@@ -61,11 +73,12 @@ All figures below come directly from real tool executions in this repository (se
 
 | Layer | Command / Suite | Scope | Result |
 | --- | --- | --- | --- |
-| **Official OAW Conformance** | `check_site.mjs` (`--local-site --scripted-only`) | Stage 1 artifacts + Page checks (`P1–P6`) | **`Result: PASS`** (`22/22` Stage 1 incl. **`PASS R1`**, `PASS P1`, `PASS P3`, `PASS P6`, `INFO P2/P4/P5`) |
+| **Official OAW Conformance** | `check_site.mjs --scripted-only https://sovereign-deal-room.pages.dev` | Live HTTPS Stage 1 artifacts + Page checks (`P1–P6`) | **`Result: PASS`** (`22/22` Stage 1 incl. **`PASS R1`**, `PASS P1`, `PASS P3`, `PASS P6`, `INFO P2/P4/P5`, **`0 WARN / 0 FAIL`**) |
+| **Official Partner Bridge Check** | `check_partner.mjs` (Live HTTPS) | `buyer_deal_room`, `supplier-alpha`, `supplier-beta` cross-site bridges | **`3× OK` · `0 errors, 0 warnings`** |
 | **Core Unit + Fuzz + Stateful Model** | `pnpm test` (`vitest run`) | `adversarial-20` (`S01–S20`), `property-fuzz` (`P1–P8`), **`stateful-model` (`200` runs / `993` commands)**, crypto, pinning, broker/sandbox, loop-guard pause/resume, subpath inspector, live peers | **`11/11` files · `67/67` passed** (`6.01s`) |
 | **Cross-Device Playwright E2E** | `pnpm test:e2e` | Real 3-origin local servers, Desktop (`1440×900`) & Mobile (`390×844`), `T1–T10` incl. Red-Team Lab, `?inspect=` deep link, live BYOK/Otari modals & polish regressions | **`20/20` passed** (`10/10` desktop, `10/10` mobile, zero overflow, zero console errors) |
 | **Formal Design Model (TLA+/TLC)** | `./scripts/verify-tla.sh` | Abstract protocol model (`Peers = {alpha, beta, gamma}`, `TypeInvariant` + 5 safety invariants incl. token/channel `NoSecretLeak`) | **`0` errors** (`2,802,926` generated, **`247,401` distinct states**, depth `24`, `11s`) |
-| **Production Bundle Hygiene** | `pnpm build` (Vite 8 / Rolldown) | Lazy `OneWayChamber3D` + split `three-*` + dedicated `broker.worker` | **All chunks `< 500 kB`** (largest: `three-renderer` `347.07 kB` raw / `82.77 kB` gzip; app `index` `280.58 kB` raw / `75.11 kB` gzip) |
+| **Production Bundle Hygiene** | `pnpm build` (Vite 8 / Rolldown) | Lazy `OneWayChamber3D` + split `three-*` + dedicated `broker.worker` | **All chunks `< 500 kB`** (`three-renderer` `355.40 kB`, `index` `290.64 kB`, `broker.worker` `105.08 kB`) |
 
 > **Scope honesty:** TLA+/TLC verifies the **abstract protocol/state-machine design** ([specs/SovereignDealRoom.tla](specs/SovereignDealRoom.tla)); `fast-check` stateful model checking, `adversarial-20`, Vitest, and Playwright verify the **actual TypeScript implementation**.
 
@@ -122,7 +135,7 @@ console.log(await verifyDealReceipt(receipt), replayDealReceiptForensics(receipt
 ### 3. Verify Any Exported `deal-receipt.json` Offline (Zero Dependencies)
 
 ```bash
-node scripts/verify-receipt.mjs deal-receipt.json --require-policy ecdsa-p256
+node scripts/verify-receipt.mjs deal-receipt.json --forensic --require-policy ecdsa-p256
 ```
 
 ---
