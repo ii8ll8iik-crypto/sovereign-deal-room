@@ -309,6 +309,27 @@ export function App() {
 
   const handleLockVault = () => {
     stopVaultAudio();
+    if (consentResolverRef.current) {
+      const resolve = consentResolverRef.current;
+      consentResolverRef.current = null;
+      resolve(false);
+    }
+    if (commitResolverRef.current) {
+      const resolve = commitResolverRef.current;
+      commitResolverRef.current = null;
+      resolve(false);
+    }
+    setAwaitingDynamicConsent(false);
+    setConsentModalOpen(false);
+    setConsentPeersOverride(null);
+    setConsentPurposeOverride(undefined);
+    setConsentApproveLabel(undefined);
+    setCommitModalOpen(false);
+    setPendingCommitAction(null);
+    setModelDrawerOpen(false);
+    setErrorBanner(null);
+    setTamperedDemoResult(null);
+    setModelConfig(DEFAULT_MODEL_CONFIG);
     setUnlocking(false);
     setArmed(false);
     unlockActiveRef.current = false;
@@ -317,6 +338,8 @@ export function App() {
       veilRef.current.style.opacity = '0';
     }
     setView('vault_gate');
+    // Immediately wipe any in-RAM Worker key via dispose() and restore a clean keyless session.
+    void initSession(secretCeiling, DEFAULT_MODEL_CONFIG, strategyId).catch(() => undefined);
   };
 
   // Eagerly prefetch mastered vault audio bytes on mount (zero AudioContext warning)
@@ -555,6 +578,7 @@ export function App() {
   const handleInspectExternalPeer = useCallback(async (targetUrl: string) => {
     setInspectorBusy(true);
     setInspectorError(null);
+    setInspectorReport(null);
     try {
       const report = await DealRoomController.inspectExternalPeer(targetUrl);
       setInspectorReport(report);

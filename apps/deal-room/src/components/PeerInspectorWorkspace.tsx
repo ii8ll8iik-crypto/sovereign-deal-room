@@ -170,13 +170,14 @@ export function PeerInspectorWorkspace({
           directly inside your browser.
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <form onSubmit={handleSubmit} noValidate className="mt-6 flex flex-col gap-3 sm:flex-row">
           <label htmlFor="peer-inspector-url" className="sr-only">
             Peer URL to inspect
           </label>
           <input
             id="peer-inspector-url"
-            type="url"
+            type="text"
+            inputMode="url"
             value={targetUrl}
             onChange={(e) => setTargetUrl(e.target.value)}
             placeholder="https://example-peer.pages.dev/quote_negotiator"

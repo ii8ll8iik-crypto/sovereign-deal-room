@@ -478,4 +478,71 @@ test.describe('Sovereign Deal Room E2E (Real 3-Origin CORS)', () => {
     await assertNoHorizontalOverflow(page, 't9-live-modal-deadlock-fix');
     assertNoErrors(tracker);
   });
+
+  test('T10: Budget clear-and-retype, Lock Vault wipe, and malformed Peer Inspector URL clear stale report', async ({
+    page,
+  }) => {
+    const tracker = attachErrorTracker(page);
+    await unlockDealRoom(page);
+
+    // 1. #sdr-ceiling-input allows clearing to "" while editing, reverts on blur, commits on Enter, clamps on 0
+    const budgetInput = page.locator('#sdr-ceiling-input');
+    await budgetInput.fill('');
+    await expect(budgetInput).toHaveValue('');
+    await budgetInput.blur();
+    await expect(budgetInput).toHaveValue('400');
+
+    await budgetInput.fill('');
+    await budgetInput.type('360');
+    await budgetInput.press('Enter');
+    await expect(budgetInput).toHaveValue('360');
+    await expect(page.getByText('$360')).toBeVisible();
+
+    await budgetInput.fill('0');
+    await budgetInput.blur();
+    await expect(budgetInput).toHaveValue('1');
+    await expect(page.locator('main')).not.toContainText('NaN');
+
+    await budgetInput.fill('400');
+    await budgetInput.press('Enter');
+    await expect(budgetInput).toHaveValue('400');
+
+    // 2. Lock Vault wipes Otari/BYOK mode & Worker session back to keyless Instant Live
+    await page.locator('header button').filter({ hasText: /Instant Live/i }).first().click();
+    await page.locator('[data-agent-check="key"]').fill('otari_lock_wipe_test_key');
+    await page.locator('[data-agent-check="key-save"]').click();
+    await expect(
+      page.locator('header button').filter({ hasText: /Mozilla Otari/i }).first(),
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: 'Lock Vault', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Unlock Deal Room/i })).toBeVisible();
+    await page.getByRole('button', { name: /Unlock Deal Room/i }).click();
+    await expect(
+      page.getByRole('navigation', { name: 'Clearinghouse Workspace' }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.locator('header button').filter({ hasText: /Instant Live/i }).first(),
+    ).toBeVisible();
+    await expect(page.locator('header')).not.toContainText('Mozilla Otari');
+
+    // 3. Inspect Peer clears stale Beta PASS report and displays in-app FAIL for "not-a-url"
+    await page.getByRole('button', { name: 'Inspect Peer' }).click();
+    await page.getByRole('button', { name: 'Beta Freight Co.' }).click();
+    await expect(page.getByText('OVERALL: PASS')).toBeVisible();
+
+    const urlInput = page.locator('#peer-inspector-url');
+    await urlInput.fill('not-a-url');
+    await page.getByRole('button', { name: 'Run Conformance Audit' }).click();
+    await expect(page.getByText('OVERALL: PASS')).toBeHidden();
+    await expect(page.getByText('OVERALL: FAIL')).toBeVisible();
+    await expect(page.getByText('1 FAIL')).toBeVisible();
+    await expect(page.getByText('Valid HTTPS URL')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Run Conformance Audit' }),
+    ).toBeEnabled();
+
+    await assertNoHorizontalOverflow(page, 't10-polish-regressions');
+    assertNoErrors(tracker);
+  });
 });

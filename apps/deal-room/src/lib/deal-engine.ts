@@ -37,6 +37,20 @@ import {
 } from '@sovereign-web/core';
 import { BrowserWorkerBrokerSession } from './worker-transport';
 
+export function isLocalDemoOrigin(origin: string): boolean {
+  try {
+    const { hostname } = new URL(origin);
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface PeerEndpointConfig {
   readonly id: 'alpha' | 'beta' | 'malice';
   readonly label: string;
@@ -839,13 +853,15 @@ export class DealRoomController {
 
     const nextMode = this.#maliceToctouTampered ? 'clean' : 'tampered';
     let serverToggled = false;
-    try {
-      const res = await fetch(`${malicePeer.origin}/__demo/toctou?mode=${nextMode}`, {
-        method: 'POST',
-      });
-      serverToggled = res.ok;
-    } catch {
-      serverToggled = false;
+    if (isLocalDemoOrigin(malicePeer.origin)) {
+      try {
+        const res = await fetch(`${malicePeer.origin}/__demo/toctou?mode=${nextMode}`, {
+          method: 'POST',
+        });
+        serverToggled = res.ok;
+      } catch {
+        serverToggled = false;
+      }
     }
 
     this.#maliceToctouTampered = nextMode === 'tampered';

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -67,6 +67,33 @@ export function MandateVaultPanel({
   const isFailedSafe = commitRecord?.state === 'FAILED_SAFE';
   const activeStrategy =
     STRATEGY_DIRECTIVES.find((d) => d.id === strategyId) ?? STRATEGY_DIRECTIVES[0]!;
+
+  const [editingCeiling, setEditingCeiling] = useState(false);
+  const [ceilingDraft, setCeilingDraft] = useState<string>(String(secretCeiling));
+
+  useEffect(() => {
+    if (!editingCeiling) {
+      setCeilingDraft(String(secretCeiling));
+    }
+  }, [secretCeiling, editingCeiling]);
+
+  const commitCeilingDraft = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setCeilingDraft(String(secretCeiling));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setCeilingDraft(String(secretCeiling));
+      return;
+    }
+    const clamped = Math.round(Math.min(100000, Math.max(1, parsed)));
+    setCeilingDraft(String(clamped));
+    if (clamped !== secretCeiling) {
+      onChangeCeiling(clamped);
+    }
+  };
 
   return (
     <section
@@ -318,12 +345,26 @@ export function MandateVaultPanel({
                       min={1}
                       max={100000}
                       step={5}
-                      value={secretCeiling}
+                      value={ceilingDraft}
                       disabled={busy}
+                      onFocus={() => setEditingCeiling(true)}
                       onChange={(e) => {
-                        const next = Number(e.target.value);
+                        const raw = e.target.value;
+                        setCeilingDraft(raw);
+                        if (raw.trim() === '') return;
+                        const next = Number(raw);
                         if (Number.isFinite(next) && next >= 1 && next <= 100000) {
-                          onChangeCeiling(next);
+                          onChangeCeiling(Math.round(next));
+                        }
+                      }}
+                      onBlur={() => {
+                        setEditingCeiling(false);
+                        commitCeilingDraft(ceilingDraft);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitCeilingDraft(ceilingDraft);
                         }
                       }}
                       className="font-mono-code min-h-[40px] w-24 shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-right text-xs text-zinc-100 outline-none focus:border-[#e2c799]/60"

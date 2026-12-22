@@ -63,7 +63,7 @@ All figures below come directly from real tool executions in this repository (se
 | --- | --- | --- | --- |
 | **Official OAW Conformance** | `check_site.mjs` (`--local-site --scripted-only`) | Stage 1 artifacts + Page checks (`P1–P6`) | **`Result: PASS`** (`22/22` Stage 1 incl. **`PASS R1`**, `PASS P1`, `PASS P3`, `PASS P6`, `INFO P2/P4/P5`) |
 | **Core Unit + Fuzz + Stateful Model** | `pnpm test` (`vitest run`) | `adversarial-20` (`S01–S20`), `property-fuzz` (`P1–P8`), **`stateful-model` (`200` runs / `993` commands)**, crypto, pinning, broker/sandbox, loop-guard pause/resume, subpath inspector, live peers | **`11/11` files · `67/67` passed** (`6.01s`) |
-| **Cross-Device Playwright E2E** | `pnpm test:e2e` | Real 3-origin local servers, Desktop (`1440×900`) & Mobile (`390×844`), `T1–T9` incl. Red-Team Lab, `?inspect=` deep link & live BYOK/Otari modals | **`18/18` passed** (`9/9` desktop, `9/9` mobile, zero overflow, zero console errors) |
+| **Cross-Device Playwright E2E** | `pnpm test:e2e` | Real 3-origin local servers, Desktop (`1440×900`) & Mobile (`390×844`), `T1–T10` incl. Red-Team Lab, `?inspect=` deep link, live BYOK/Otari modals & polish regressions | **`20/20` passed** (`10/10` desktop, `10/10` mobile, zero overflow, zero console errors) |
 | **Formal Design Model (TLA+/TLC)** | `./scripts/verify-tla.sh` | Abstract protocol model (`Peers = {alpha, beta, gamma}`, `TypeInvariant` + 5 safety invariants incl. token/channel `NoSecretLeak`) | **`0` errors** (`2,802,926` generated, **`247,401` distinct states**, depth `24`, `11s`) |
 | **Production Bundle Hygiene** | `pnpm build` (Vite 8 / Rolldown) | Lazy `OneWayChamber3D` + split `three-*` + dedicated `broker.worker` | **All chunks `< 500 kB`** (largest: `three-renderer` `347.07 kB` raw / `82.77 kB` gzip; app `index` `280.58 kB` raw / `75.11 kB` gzip) |
 
@@ -162,7 +162,7 @@ node scripts/benchmark-live.mjs
 - `packages/core/` — Protocol types, `SlyDataVault`, `pinPeerNetwork` / `verifyPinnedPeer`, `CapabilityBrokerCore`, Null-Origin SRI sandbox, `SealedBidArbiter`, `CommitStateMachine`, `SignedAuditLedger` v2.0, `replayDealReceiptForensics`, and `inspectPeerUrl`
 - `apps/deal-room/` — React + Vite 8 + Three.js (`OneWayChamber3D`) zero-chatbox vault UI, Red-Team Lab, Live Agent Execution Trace, and shareable Peer Inspector
 - `specs/` — `SovereignDealRoom.tla`, `SovereignDealRoom.cfg`, and raw `tlc-verification.log`
-- `e2e/` — Desktop (`1440×900`) and Mobile (`390×844`) Playwright end-to-end suite (`T1–T9`)
+- `e2e/` — Desktop (`1440×900`) and Mobile (`390×844`) Playwright end-to-end suite (`T1–T10`)
 - `scripts/` — `verify-receipt.mjs`, `verify-tla.sh`, `benchmark-live.mjs`, `build-peers.mjs`, `build-deal-room-artifacts.mjs`, `serve-peers.mjs`, `deploy-cloudflare.sh`
 
 ## License

@@ -54,7 +54,7 @@ Additional design note: TLA+ also verifies `TypeInvariant` and deadlock freedom 
 # 2) Core unit, adversarial-20, stateless fuzz, stateful model check & live peer tests (67 tests)
 pnpm test
 
-# 3) Cross-device Playwright E2E suite (Desktop 1440x900 + Mobile 390x844, 18 tests)
+# 3) Cross-device Playwright E2E suite (Desktop 1440x900 + Mobile 390x844, 20 tests)
 pnpm test:e2e
 ```
 
