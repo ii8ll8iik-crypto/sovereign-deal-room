@@ -81,6 +81,7 @@ export function App() {
 
   const [modelDrawerOpen, setModelDrawerOpen] = useState<boolean>(false);
   const [consentModalOpen, setConsentModalOpen] = useState<boolean>(false);
+  const [awaitingDynamicConsent, setAwaitingDynamicConsent] = useState<boolean>(false);
   const [consentPeersOverride, setConsentPeersOverride] =
     useState<readonly PeerEndpointConfig[] | null>(null);
   const [consentPurposeOverride, setConsentPurposeOverride] = useState<string | undefined>(
@@ -173,6 +174,7 @@ export function App() {
       await waitForWorkspaceReady();
       return new Promise((resolve) => {
         consentResolverRef.current = resolve;
+        setAwaitingDynamicConsent(true);
         setConsentPeersOverride([peer]);
         setConsentPurposeOverride(
           `The deal_coordinator agent requests permission to contact partner "${peer.label}" (${peer.origin}) to fetch its signed manifest and sealed freight quote. Zero secret budget bytes or API keys will be sent.`,
@@ -224,6 +226,7 @@ export function App() {
         setErrorBanner(msg);
       } finally {
         liveRunActiveRef.current = false;
+        setAwaitingDynamicConsent(false);
         setBusy(false);
       }
     },
@@ -380,6 +383,7 @@ export function App() {
     if (consentResolverRef.current) {
       const resolve = consentResolverRef.current;
       consentResolverRef.current = null;
+      setAwaitingDynamicConsent(false);
       setConsentModalOpen(false);
       setConsentPeersOverride(null);
       setConsentPurposeOverride(undefined);
@@ -427,6 +431,7 @@ export function App() {
     if (consentResolverRef.current) {
       const resolve = consentResolverRef.current;
       consentResolverRef.current = null;
+      setAwaitingDynamicConsent(false);
       setConsentModalOpen(false);
       setConsentPeersOverride(null);
       setConsentPurposeOverride(undefined);
@@ -999,7 +1004,7 @@ export function App() {
       <CrossOriginConsentModal
         open={consentModalOpen}
         peers={consentPeersOverride ?? peers}
-        busy={busy}
+        busy={awaitingDynamicConsent ? false : busy}
         {...(consentPurposeOverride ? { purpose: consentPurposeOverride } : {})}
         {...(consentApproveLabel ? { approveLabel: consentApproveLabel } : {})}
         onCancel={handleCancelConsentModal}
@@ -1010,7 +1015,7 @@ export function App() {
         open={commitModalOpen}
         winner={pendingCommitAction ? null : (snapshot?.winner ?? null)}
         pendingAction={pendingCommitAction}
-        busy={busy}
+        busy={pendingCommitAction ? false : busy}
         onCancel={handleCancelCommitModal}
         onConfirmCommit={handleConfirmCommit}
       />

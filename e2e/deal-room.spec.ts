@@ -337,4 +337,145 @@ test.describe('Sovereign Deal Room E2E (Real 3-Origin CORS)', () => {
     await assertNoHorizontalOverflow(page, 't8-deep-link-inspector');
     assertNoErrors(tracker);
   });
+
+  test('T9: Live BYOK/Otari dynamic Consent and Commit modals stay enabled while negotiation is busy', async ({
+    page,
+    context,
+  }) => {
+    const tracker = attachErrorTracker(page);
+    let llmTurn = 0;
+
+    await context.route('https://api.otari.ai/api/v1/chat/completions', async (route) => {
+      llmTurn += 1;
+      if (llmTurn === 1) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            model: 'alibaba/qwen3.8-flash',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_partner_alpha',
+                      type: 'function',
+                      function: {
+                        name: 'quote_negotiator',
+                        arguments: JSON.stringify({ peer: 'alpha' }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        });
+        return;
+      }
+      if (llmTurn === 2) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            model: 'alibaba/qwen3.8-flash',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_commit_order',
+                      type: 'function',
+                      function: {
+                        name: 'website_commit_binding_order',
+                        arguments: JSON.stringify({ offer_id: 'alpha-offer', price: 395 }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          model: 'alibaba/qwen3.8-flash',
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Live round finished: Alpha pinned, commit declined safely.',
+              },
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Model & API Key/i }).click();
+    await page.locator('[data-agent-check="key"]').fill('otari_e2e_standin_key');
+    await page.locator('[data-agent-check="key-save"]').click();
+
+    await page.getByRole('button', { name: /Unlock Deal Room/i }).click();
+    await expect(
+      page.getByRole('navigation', { name: 'Clearinghouse Workspace' }),
+    ).toBeVisible({ timeout: 20_000 });
+
+    // Unlocking with a saved Otari/BYOK key automatically starts startLiveWorkerRound (busy = true).
+    // Verify the outer button reflects busy state while the dynamic modals remain enabled.
+    await expect(
+      page.getByRole('button', { name: 'Pinning 3 Origins…' }),
+    ).toBeDisabled();
+
+    // Dynamic Partner Consent Modal MUST be interactive despite outer busy = true
+    const consentDialog = page.getByRole('dialog', { name: 'Approve Manifest Pinning' });
+    await expect(consentDialog).toBeVisible();
+    await expect(consentDialog).toContainText(ALPHA_ORIGIN);
+    const allowBtn = consentDialog.getByRole('button', { name: 'Allow', exact: true });
+    const consentCancelBtn = consentDialog.getByRole('button', { name: 'Cancel', exact: true });
+    const consentCloseBtn = consentDialog.getByRole('button', {
+      name: 'Cancel cross-origin fetch',
+    });
+    await expect(allowBtn).toBeEnabled();
+    await expect(allowBtn).not.toContainText('Pinning & Scoring');
+    await expect(consentCancelBtn).toBeEnabled();
+    await expect(consentCloseBtn).toBeEnabled();
+
+    await allowBtn.click();
+    await expect(consentDialog).toBeHidden();
+
+    // Dynamic Irreversible Commit Modal MUST also be interactive despite outer busy = true
+    const commitDialog = page.getByRole('dialog', {
+      name: 'Sign & Dispatch Purchase Order',
+    });
+    await expect(commitDialog).toBeVisible();
+    await expect(commitDialog).toContainText('website_commit_binding_order');
+    const signBtn = commitDialog.getByRole('button', { name: 'Sign & Commit Order' });
+    const commitCancelBtn = commitDialog.getByRole('button', { name: 'Cancel', exact: true });
+    const commitCloseBtn = commitDialog.getByRole('button', { name: 'Cancel commit' });
+    await expect(signBtn).toBeEnabled();
+    await expect(signBtn).not.toContainText('Signing ECDSA Commit');
+    await expect(commitCancelBtn).toBeEnabled();
+    await expect(commitCloseBtn).toBeEnabled();
+
+    await commitCancelBtn.click();
+    await expect(commitDialog).toBeHidden();
+
+    await expect(
+      page.getByText('Live round finished: Alpha pinned, commit declined safely.'),
+    ).toBeVisible();
+    expect(llmTurn).toBe(3);
+
+    await assertNoHorizontalOverflow(page, 't9-live-modal-deadlock-fix');
+    assertNoErrors(tracker);
+  });
 });
