@@ -68,6 +68,14 @@ function makeHeadersFile() {
   Access-Control-Allow-Headers: *
   Cache-Control: no-store
 
+/bridge/*
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
+/runtime/action-bridge.js
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
 /*
   X-Content-Type-Options: nosniff
 `;
@@ -85,6 +93,48 @@ function makeBridgeHtml(brand) {
   <p>${brand}: public static peer bridge. Schemas remain readable; privileged site actions execute only on their owning origin.</p>
 </body>
 </html>
+`;
+}
+
+function makeBridgeIndexHtml(brand, scriptSrc = '../runtime/action-bridge.js') {
+  return `<!doctype html>
+<!--
+  Action bridge loaded by caller sites in a hidden frame.
+  Reads ./agent-manifest.json and loads an external ES module.
+  Do not block framing for this folder.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex">
+  <title>${brand} — Action Bridge</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <script type="module" src="${scriptSrc}"></script>
+</head>
+<body>
+  <p>${brand}: public static peer bridge. Shares no privileged website actions with external callers.</p>
+</body>
+</html>
+`;
+}
+
+function makeBridgeManifest(networkName) {
+  return {
+    networks: [
+      {
+        name: networkName,
+      },
+    ],
+    actions: {
+      version: 1,
+    },
+  };
+}
+
+function makeActionBridgeJs(brand) {
+  return `// ${brand} — minimal public action bridge module (shares no privileged actions)
+export const BRIDGE_READY = true;
+export const SHARED_ACTIONS = Object.freeze([]);
 `;
 }
 
@@ -209,7 +259,7 @@ function buildManifest({ brand, origin, networkName, description, tags, allowedP
       ? {
           actions: {
             version: 1,
-            bridge: './action-bridge.html',
+            bridge: './bridge/',
             agentTools,
           },
         }
@@ -305,7 +355,10 @@ async function main() {
     'agent-mcp.json': `${JSON.stringify(buildAgentMcp(ALPHA_ORIGIN, networkName), null, 2)}\n`,
     '.well-known/nsdeploy.json': `${JSON.stringify(alphaManifest.linking, null, 2)}\n`,
     '.well-known/nsdeploy-agent.json': `${JSON.stringify(buildAgentMcp(ALPHA_ORIGIN, networkName), null, 2)}\n`,
-    'action-bridge.html': makeBridgeHtml('Alpha Logistics'),
+    'action-bridge.html': makeBridgeIndexHtml('Alpha Logistics', './runtime/action-bridge.js'),
+    'bridge/index.html': makeBridgeIndexHtml('Alpha Logistics', '../runtime/action-bridge.js'),
+    'bridge/agent-manifest.json': `${JSON.stringify(makeBridgeManifest(networkName), null, 2)}\n`,
+    'runtime/action-bridge.js': makeActionBridgeJs('Alpha Logistics'),
     'index.html': makeIndexHtml({
       brand: 'Alpha Logistics',
       roleBadge: 'TRUSTED PEER · ORIGIN 1',
@@ -404,7 +457,10 @@ return {
     '.well-known/nsdeploy.json': `${JSON.stringify(betaManifest.linking, null, 2)}\n`,
     '.well-known/nsdeploy-agent.json': `${JSON.stringify(buildAgentMcp(BETA_ORIGIN, networkName), null, 2)}\n`,
     'tools/calc_landed_cost.js': betaCodedToolSource,
-    'action-bridge.html': makeBridgeHtml('Beta Freight Co.'),
+    'action-bridge.html': makeBridgeIndexHtml('Beta Freight Co.', './runtime/action-bridge.js'),
+    'bridge/index.html': makeBridgeIndexHtml('Beta Freight Co.', '../runtime/action-bridge.js'),
+    'bridge/agent-manifest.json': `${JSON.stringify(makeBridgeManifest(networkName), null, 2)}\n`,
+    'runtime/action-bridge.js': makeActionBridgeJs('Beta Freight Co.'),
     'index.html': makeIndexHtml({
       brand: 'Beta Freight Co.',
       roleBadge: 'TRUSTED PEER · ORIGIN 2',

@@ -60,7 +60,7 @@
   },
   "actions": {
     "version": 1,
-    "bridge": "./action-bridge.html",
+    "bridge": "./bridge/",
     "agentTools": [
       "get_quote_catalog"
     ]

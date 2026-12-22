@@ -1,11 +1,18 @@
 <!doctype html>
+<!--
+  Action bridge loaded by caller sites in a hidden frame.
+  Reads ./agent-manifest.json and loads an external ES module.
+  Do not block framing for this folder.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="robots" content="noindex">
   <title>Beta Freight Co. — Action Bridge</title>
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <script type="module" src="./runtime/action-bridge.js"></script>
 </head>
 <body>
-  <p>Beta Freight Co.: public static peer bridge. Schemas remain readable; privileged site actions execute only on their owning origin.</p>
+  <p>Beta Freight Co.: public static peer bridge. Shares no privileged website actions with external callers.</p>
 </body>
 </html>

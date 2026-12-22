@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "quote_negotiator"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}
