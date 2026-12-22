@@ -291,6 +291,10 @@ async function main() {
           'Confirm express lane SLA is 4 business days with full transit insurance included under FOB_DESTINATION.',
         tools: [],
       },
+      {
+        name: 'website_get_quote_catalog',
+        toolbox: 'website_get_quote_catalog',
+      },
     ],
   };
 
@@ -384,6 +388,10 @@ return {
         },
         instructions: 'Validate carrier pickup window and 6-day delivery SLA for NET_30 accounts.',
         tools: [],
+      },
+      {
+        name: 'website_get_quote_catalog',
+        toolbox: 'website_get_quote_catalog',
       },
     ],
   };

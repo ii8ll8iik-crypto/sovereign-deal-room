@@ -27,6 +27,7 @@ const WORKER_CSP = "default-src 'none'; script-src blob:; connect-src 'none'; wo
 async function main() {
   await mkdir(join(PUB, '.well-known'), { recursive: true });
   await mkdir(join(PUB, 'runtime'), { recursive: true });
+  await mkdir(join(PUB, 'bridge'), { recursive: true });
 
   const alphaNetUrl = `${ALPHA_ORIGIN}/quote_negotiator`;
   const betaNetUrl = `${BETA_ORIGIN}/quote_negotiator`;
@@ -113,7 +114,7 @@ async function main() {
     },
     actions: {
       version: 1,
-      bridge: './action-bridge.html',
+      bridge: './bridge/',
       module: './actions.js',
       agentTools: ['get_deal_room_state', 'commit_binding_order'],
     },
@@ -310,23 +311,46 @@ self.onmessage = function (event) {
 ];
 `;
 
-  const bridgeHtml = `<!doctype html>
+  const actionBridgeJs = `import { SITE_ACTIONS } from '../actions.js';
+
+window.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'oaw:list_actions') {
+    event.source?.postMessage(
+      { type: 'oaw:actions_schema', actions: SITE_ACTIONS },
+      event.origin || '*',
+    );
+  }
+});
+`;
+
+  const bridgeManifest = {
+    networks: [
+      {
+        name: NETWORK_NAME,
+      },
+    ],
+    actions: {
+      version: 1,
+      module: '../actions.js',
+    },
+  };
+
+  const makeBridgeHtml = (scriptSrc) => `<!doctype html>
+<!--
+  Action bridge loaded by partner sites in a hidden frame.
+  Reads ./agent-manifest.json and delegates schema discovery to an external ES module.
+  Do not block framing for this folder.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="robots" content="noindex">
   <title>Sovereign Deal Room — Site Action Bridge</title>
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <script type="module" src="${scriptSrc}"></script>
 </head>
 <body>
   <p>Sovereign Deal Room site actions execute strictly on their owning origin with explicit user confirmation for irreversible commits.</p>
-  <script type="module">
-    import { SITE_ACTIONS } from './actions.js';
-    window.addEventListener('message', (event) => {
-      if (event.data && event.data.type === 'oaw:list_actions') {
-        event.source?.postMessage({ type: 'oaw:actions_schema', actions: SITE_ACTIONS }, event.origin || '*');
-      }
-    });
-  </script>
 </body>
 </html>
 `;
@@ -361,6 +385,14 @@ self.onmessage = function (event) {
   Access-Control-Allow-Headers: *
   Cache-Control: no-store
 
+/bridge/*
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
+/actions.js
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
 /runtime/sandbox-worker.js
   Content-Security-Policy: ${WORKER_CSP}
   X-Content-Type-Options: nosniff
@@ -382,8 +414,11 @@ self.onmessage = function (event) {
   await writeFile(join(PUB, '.well-known', 'nsdeploy-agent.json'), `${JSON.stringify(agentMcp, null, 2)}\n`);
   await writeFile(join(PUB, 'runtime', 'index.js'), runtimeIndexJs);
   await writeFile(join(PUB, 'runtime', 'sandbox-worker.js'), sandboxWorkerJs);
+  await writeFile(join(PUB, 'runtime', 'action-bridge.js'), actionBridgeJs);
   await writeFile(join(PUB, 'actions.js'), actionsJs);
-  await writeFile(join(PUB, 'action-bridge.html'), bridgeHtml);
+  await writeFile(join(PUB, 'action-bridge.html'), makeBridgeHtml('./runtime/action-bridge.js'));
+  await writeFile(join(PUB, 'bridge', 'index.html'), makeBridgeHtml('../runtime/action-bridge.js'));
+  await writeFile(join(PUB, 'bridge', 'agent-manifest.json'), `${JSON.stringify(bridgeManifest, null, 2)}\n`);
   await writeFile(join(PUB, '_headers'), headersFile);
 
   console.log(`Generated apps/deal-room/public/ Open Agentic Web bundle for ${DEAL_ROOM_ORIGIN}`);

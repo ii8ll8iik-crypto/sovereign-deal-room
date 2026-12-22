@@ -99,7 +99,7 @@
   },
   "actions": {
     "version": 1,
-    "bridge": "./action-bridge.html",
+    "bridge": "./bridge/",
     "module": "./actions.js",
     "agentTools": [
       "get_deal_room_state",

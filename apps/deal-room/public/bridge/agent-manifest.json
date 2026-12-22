@@ -1,0 +1,11 @@
+{
+  "networks": [
+    {
+      "name": "buyer_deal_room"
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "module": "../actions.js"
+  }
+}

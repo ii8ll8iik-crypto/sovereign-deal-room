@@ -42,6 +42,10 @@
       },
       "instructions": "Confirm express lane SLA is 4 business days with full transit insurance included under FOB_DESTINATION.",
       "tools": []
+    },
+    {
+      "name": "website_get_quote_catalog",
+      "toolbox": "website_get_quote_catalog"
     }
   ]
 }

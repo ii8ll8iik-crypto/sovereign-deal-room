@@ -116,11 +116,19 @@ describe('Stage 5A: Live 3-Origin Peer Sites Integration (Real HTTP + CORS)', ()
   it('passes Peer Inspector on alpha & beta, and warns on malice over real HTTP/CORS', async () => {
     const alpha = await inspectPeerUrl({ targetUrl: `${origins.alpha}/quote_negotiator` });
     expect(alpha.overallStatus).toBe('PASS');
-    expect(alpha.detectedAgents).toEqual(['sales_agent', 'sla_checker']);
+    expect(alpha.detectedAgents).toEqual([
+      'sales_agent',
+      'sla_checker',
+      'website_get_quote_catalog',
+    ]);
 
     const beta = await inspectPeerUrl({ targetUrl: `${origins.beta}/quote_negotiator` });
     expect(beta.overallStatus).toBe('PASS');
-    expect(beta.detectedAgents).toEqual(['sales_agent', 'sla_checker']);
+    expect(beta.detectedAgents).toEqual([
+      'sales_agent',
+      'sla_checker',
+      'website_get_quote_catalog',
+    ]);
 
     const malice = await inspectPeerUrl({ targetUrl: `${origins.malice}/quote_negotiator` });
     expect(malice.overallStatus).toBe('WARN');

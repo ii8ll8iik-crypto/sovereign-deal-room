@@ -28,6 +28,14 @@
   Access-Control-Allow-Headers: *
   Cache-Control: no-store
 
+/bridge/*
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
+/actions.js
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
 /runtime/sandbox-worker.js
   Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'
   X-Content-Type-Options: nosniff
