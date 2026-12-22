@@ -584,4 +584,146 @@ describe('Stage 3C (Pillar 2): Capability-Broker Worker, Otari, Sandbox & websit
     });
     expect(sentCalls[0]?.thought_signature).toBe('top_sig_xyz');
   });
+
+  it('retries transient 503/429 up to 3 attempts, never retries 400/401/402, and scrubs key on exhaustion', async () => {
+    const SECRET_KEY = 'sk-transient-retry-secret-7788';
+    const ledger = await SignedAuditLedger.create({ mandateTerms: MANDATE });
+    const vault = new SlyDataVault({ secretCeiling: 400, currency: 'USD', ledger });
+    const ctx = await vault.mintSanitizedContext({
+      systemInstruction: 'Handle: {{SECRET_CEILING_REF}}',
+      buyerNonSecretPrompt: 'Summarize safely.',
+    });
+
+    // 1. 503 -> 200 succeeds on attempt 2
+    let attempts = 0;
+    const retryOkBroker = new CapabilityBrokerCore({
+      retryBaseDelayMs: 5,
+      fetchImpl: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return new Response('overloaded', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            model: 'gemini-3.5-flash-lite',
+            choices: [{ message: { content: 'Recovered after 503.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+    const init1 = await retryOkBroker.handleMessage(createOtariInitMessage({ apiKey: SECRET_KEY }));
+    if (init1.kind !== 'READY') throw new Error('expected READY');
+    const t1 = new AuditedBrokerTransport({
+      mode: 'mozilla_otari',
+      pinnedOrigin: init1.pinnedOrigin,
+      dispatch: (msg) => retryOkBroker.handleMessage(msg),
+      ledger,
+    });
+    const okRes = await t1.invoke({
+      requestId: 'retry-503-ok',
+      model: 'gemini-3.5-flash-lite',
+      sanitizedContext: ctx,
+    });
+    expect(attempts).toBe(2);
+    expect(okRes.content).toBe('Recovered after 503.');
+
+    // 2. Non-transient 400 / 401 / 402 NEVER retry (strictly 1 attempt)
+    for (const status of [400, 401, 402]) {
+      let nonRetryAttempts = 0;
+      const failBroker = new CapabilityBrokerCore({
+        retryBaseDelayMs: 5,
+        fetchImpl: async () => {
+          nonRetryAttempts += 1;
+          return new Response(`hard failure with ${SECRET_KEY}`, { status });
+        },
+      });
+      const initFail = await failBroker.handleMessage(createOtariInitMessage({ apiKey: SECRET_KEY }));
+      if (initFail.kind !== 'READY') throw new Error('expected READY');
+      const tf = new AuditedBrokerTransport({
+        mode: 'mozilla_otari',
+        pinnedOrigin: initFail.pinnedOrigin,
+        dispatch: (msg) => failBroker.handleMessage(msg),
+        ledger,
+      });
+      let msg = '';
+      try {
+        await tf.invoke({
+          requestId: `no-retry-${status}`,
+          model: 'gemini-3.5-flash-lite',
+          sanitizedContext: ctx,
+        });
+      } catch (err) {
+        msg = err instanceof Error ? err.message : String(err);
+      }
+      expect(nonRetryAttempts).toBe(1);
+      expect(msg).toContain(`HTTP ${status}`);
+      expect(msg).toContain('[REDACTED_SECRET]');
+      expect(msg).not.toContain(SECRET_KEY);
+    }
+
+    // 3. Exhausting 3 transient 503 attempts returns scrubbed error after exactly 3 calls
+    let exhaustAttempts = 0;
+    const exhaustBroker = new CapabilityBrokerCore({
+      retryBaseDelayMs: 5,
+      fetchImpl: async () => {
+        exhaustAttempts += 1;
+        return new Response(`upstream busy key=${SECRET_KEY} Bearer ${SECRET_KEY}`, {
+          status: 503,
+        });
+      },
+    });
+    const initEx = await exhaustBroker.handleMessage(createOtariInitMessage({ apiKey: SECRET_KEY }));
+    if (initEx.kind !== 'READY') throw new Error('expected READY');
+    const te = new AuditedBrokerTransport({
+      mode: 'mozilla_otari',
+      pinnedOrigin: initEx.pinnedOrigin,
+      dispatch: (msg) => exhaustBroker.handleMessage(msg),
+      ledger,
+    });
+    let exhaustMsg = '';
+    try {
+      await te.invoke({
+        requestId: 'retry-exhausted',
+        model: 'gemini-3.5-flash-lite',
+        sanitizedContext: ctx,
+      });
+    } catch (err) {
+      exhaustMsg = err instanceof Error ? err.message : String(err);
+    }
+    expect(exhaustAttempts).toBe(3);
+    expect(exhaustMsg).toContain('HTTP 503');
+    expect(exhaustMsg).toContain('[REDACTED_SECRET]');
+    expect(exhaustMsg).not.toContain(SECRET_KEY);
+
+    // 4. Honors AbortController timeout during Retry-After backoff
+    let abortAttempts = 0;
+    const abortBroker = new CapabilityBrokerCore({
+      retryBaseDelayMs: 5,
+      fetchImpl: async () => {
+        abortAttempts += 1;
+        return new Response('rate limited', {
+          status: 429,
+          headers: { 'Retry-After': '5' },
+        });
+      },
+    });
+    const initAb = await abortBroker.handleMessage(
+      createOtariInitMessage({ apiKey: SECRET_KEY, timeoutMs: 40 }),
+    );
+    if (initAb.kind !== 'READY') throw new Error('expected READY');
+    const replyAb = await abortBroker.handleMessage({
+      kind: 'INVOKE',
+      request: {
+        requestId: 'retry-abort',
+        model: 'gemini-3.5-flash-lite',
+        sanitizedContext: ctx,
+      },
+    });
+    expect(replyAb.kind).toBe('INVOKE_RESULT');
+    if (replyAb.kind === 'INVOKE_RESULT' && !replyAb.ok) {
+      expect(replyAb.errorCode).toBe('TIMEOUT');
+    }
+    expect(abortAttempts).toBe(1);
+  });
 });

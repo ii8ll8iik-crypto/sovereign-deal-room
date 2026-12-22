@@ -48,6 +48,9 @@ export class ExecutionLoopGuard {
   readonly #stack: string[] = [];
   readonly #selfReentryCounts = new Map<string, number>();
   #startedAtMs: number;
+  #pausedAtMs: number | null = null;
+  #totalPausedMs = 0;
+  #pauseDepth = 0;
   #invocations = 0;
   #remoteCalls = 0;
 
@@ -66,19 +69,68 @@ export class ExecutionLoopGuard {
 
   /** Resets the elapsed execution timer when a user-initiated round starts. */
   public resetElapsedClock(nowMs?: number): void {
-    this.#startedAtMs = nowMs ?? Date.now();
+    const now = nowMs ?? Date.now();
+    this.#startedAtMs = now;
+    this.#totalPausedMs = 0;
+    this.#pausedAtMs = this.#pauseDepth > 0 ? now : null;
+  }
+
+  /**
+   * Pauses the elapsed-time clock while waiting on human confirmation UI.
+   * Re-entrant safe: nested pause() calls keep the clock paused until the
+   * matching outermost resume() runs.
+   */
+  public pause(nowMs?: number): void {
+    if (this.#pauseDepth === 0) {
+      this.#pausedAtMs = nowMs ?? Date.now();
+    }
+    this.#pauseDepth += 1;
+  }
+
+  /** Resumes the elapsed-time clock, subtracting waited human-interaction time. */
+  public resume(nowMs?: number): void {
+    if (this.#pauseDepth === 0) return;
+    this.#pauseDepth -= 1;
+    if (this.#pauseDepth === 0 && this.#pausedAtMs !== null) {
+      const now = nowMs ?? Date.now();
+      this.#totalPausedMs += Math.max(0, now - this.#pausedAtMs);
+      this.#pausedAtMs = null;
+    }
+  }
+
+  /** Runs an async human-in-the-loop prompt with the elapsed timer paused. */
+  public async withPausedTimer<T>(
+    fn: () => Promise<T>,
+    options?: { readonly nowMs?: () => number },
+  ): Promise<T> {
+    const readNow = options?.nowMs ?? Date.now;
+    this.pause(readNow());
+    try {
+      return await fn();
+    } finally {
+      this.resume(readNow());
+    }
+  }
+
+  #effectiveElapsedMs(now: number): number {
+    const anchor = this.#pauseDepth > 0 && this.#pausedAtMs !== null ? this.#pausedAtMs : now;
+    return Math.max(0, anchor - this.#startedAtMs - this.#totalPausedMs);
   }
 
   public getStats(): {
     readonly activeDepth: number;
     readonly totalInvocations: number;
     readonly remoteCalls: number;
+    readonly pausedMs: number;
+    readonly isPaused: boolean;
     readonly limits: LoopGuardLimits;
   } {
     return {
       activeDepth: this.#stack.length,
       totalInvocations: this.#invocations,
       remoteCalls: this.#remoteCalls,
+      pausedMs: this.#totalPausedMs,
+      isPaused: this.#pauseDepth > 0,
       limits: { ...this.#limits },
     };
   }
@@ -92,11 +144,13 @@ export class ExecutionLoopGuard {
   }): Promise<() => void> {
     const nodeId = `${params.origin ?? 'local'}::${params.agentName}`;
     const now = params.nowMs ?? Date.now();
+    const elapsedMs = this.#effectiveElapsedMs(now);
 
-    if (now - this.#startedAtMs > this.#limits.maxElapsedMs) {
+    if (elapsedMs > this.#limits.maxElapsedMs) {
       await this.#trip('TIMEOUT_EXCEEDED', nodeId, params.origin, {
-        elapsed_ms: now - this.#startedAtMs,
+        elapsed_ms: elapsedMs,
         max_elapsed_ms: this.#limits.maxElapsedMs,
+        paused_ms: this.#totalPausedMs,
       });
     }
 

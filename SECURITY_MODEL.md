@@ -51,10 +51,10 @@ Additional design note: TLA+ also verifies `TypeInvariant` and deadlock freedom 
 # 1) Exhaustive TLA+ design model check (downloads tla2tools.jar strictly to /tmp)
 ./scripts/verify-tla.sh
 
-# 2) Core unit, adversarial-20, stateless fuzz, stateful model check & live peer tests (64 tests)
+# 2) Core unit, adversarial-20, stateless fuzz, stateful model check & live peer tests (67 tests)
 pnpm test
 
-# 3) Cross-device Playwright E2E suite (Desktop 1440x900 + Mobile 390x844, 16 tests)
+# 3) Cross-device Playwright E2E suite (Desktop 1440x900 + Mobile 390x844, 18 tests)
 pnpm test:e2e
 ```
 

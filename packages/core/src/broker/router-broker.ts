@@ -253,6 +253,64 @@ function extractChatCompletionText(body: unknown): string {
  * agent contexts, traces, and accidental logs; host page XSS remains mitigated via
  * strict host CSP and minimal third-party scripts.
  */
+const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_TRANSIENT_ATTEMPTS = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1_200;
+const MAX_RETRY_AFTER_MS = 5_000;
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  const numericSec = Number(trimmed);
+  if (Number.isFinite(numericSec) && numericSec >= 0) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.round(numericSec * 1_000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, dateMs - Date.now()));
+  }
+  return null;
+}
+
+function computeRetryDelayMs(
+  attempt: number,
+  baseDelayMs: number,
+  retryAfterHeader: string | null,
+): number {
+  const fromHeader = parseRetryAfterMs(retryAfterHeader);
+  if (fromHeader !== null) {
+    return fromHeader;
+  }
+  if (baseDelayMs <= 0) return 0;
+  // Default schedule: 1200ms after attempt 1, 2800ms after attempt 2
+  const scaled =
+    attempt === 1 ? baseDelayMs : Math.round(baseDelayMs * (2_800 / 1_200));
+  return Math.min(MAX_RETRY_AFTER_MS, scaled);
+}
+
+function sleepWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    const err = new Error('The operation was aborted.');
+    err.name = 'AbortError';
+    return Promise.reject(err);
+  }
+  if (delayMs <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      reject(err);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export class CapabilityBrokerCore {
   #apiKey = '';
   #mode: Exclude<InferenceMode, 'instant_live'> | null = null;
@@ -261,11 +319,19 @@ export class CapabilityBrokerCore {
   #defaultModel: string | null = null;
   #timeoutMs = 30_000;
   readonly #fetchImpl: BrokerFetchLike;
+  readonly #retryBaseDelayMs: number;
 
-  public constructor(options?: { readonly fetchImpl?: BrokerFetchLike }) {
+  public constructor(options?: {
+    readonly fetchImpl?: BrokerFetchLike;
+    readonly retryBaseDelayMs?: number;
+  }) {
     this.#fetchImpl =
       options?.fetchImpl ??
       ((input, init) => globalThis.fetch(input, init));
+    this.#retryBaseDelayMs =
+      options?.retryBaseDelayMs !== undefined && Number.isFinite(options.retryBaseDelayMs)
+        ? Math.max(0, options.retryBaseDelayMs)
+        : DEFAULT_RETRY_BASE_DELAY_MS;
   }
 
   public toJSON(): Record<string, unknown> {
@@ -383,94 +449,127 @@ export class CapabilityBrokerCore {
     );
     const startMs = Date.now();
 
-    try {
-      const response = await this.#fetchImpl(this.#endpointUrl, {
-        method: 'POST',
-        credentials: 'omit',
-        redirect: 'error',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.#apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: ctx.systemInstruction },
-            { role: 'user', content: ctx.userContent },
-            ...(request.conversation
-              ? request.conversation.map((m) => {
-                  if (m.role === 'assistant') {
-                    return {
-                      role: 'assistant',
-                      content: m.content ?? '',
-                      ...(m.extraContent ? { extra_content: m.extraContent } : {}),
-                      ...(m.toolCalls && m.toolCalls.length > 0
-                        ? {
-                            tool_calls: m.toolCalls.map((tc) => ({
-                              id: tc.id,
-                              type: 'function',
-                              ...(tc.extraContent ? { extra_content: tc.extraContent } : {}),
-                              ...(tc.thoughtSignature
-                                ? { thought_signature: tc.thoughtSignature }
-                                : {}),
-                              function: {
-                                name: tc.name,
-                                arguments: tc.argumentsJson,
-                              },
-                            })),
-                          }
-                        : {}),
-                    };
-                  }
-                  if (m.role === 'tool') {
-                    return {
-                      role: 'tool',
-                      tool_call_id: m.toolCallId ?? '',
-                      name: m.name ?? '',
-                      content: m.content ?? '',
-                    };
-                  }
-                  return {
-                    role: 'user',
-                    content: m.content ?? '',
-                  };
-                })
-              : (request.toolResults ?? []).map((tr) => ({
-                  role: 'tool',
-                  tool_call_id: tr.toolCallId,
-                  name: tr.name,
-                  content: tr.content,
-                }))),
-          ],
-          ...(request.tools && request.tools.length > 0
-            ? {
-                tools: request.tools.map((t) => ({
-                  type: 'function',
-                  function: {
-                    name: t.name,
-                    description: t.description,
-                    parameters: t.parameters,
-                  },
-                })),
+    const requestBody = JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: ctx.systemInstruction },
+        { role: 'user', content: ctx.userContent },
+        ...(request.conversation
+          ? request.conversation.map((m) => {
+              if (m.role === 'assistant') {
+                return {
+                  role: 'assistant',
+                  content: m.content ?? '',
+                  ...(m.extraContent ? { extra_content: m.extraContent } : {}),
+                  ...(m.toolCalls && m.toolCalls.length > 0
+                    ? {
+                        tool_calls: m.toolCalls.map((tc) => ({
+                          id: tc.id,
+                          type: 'function',
+                          ...(tc.extraContent ? { extra_content: tc.extraContent } : {}),
+                          ...(tc.thoughtSignature
+                            ? { thought_signature: tc.thoughtSignature }
+                            : {}),
+                          function: {
+                            name: tc.name,
+                            arguments: tc.argumentsJson,
+                          },
+                        })),
+                      }
+                    : {}),
+                };
               }
-            : {}),
-          ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
-          ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
-        }),
-        signal: controller.signal,
-      });
+              if (m.role === 'tool') {
+                return {
+                  role: 'tool',
+                  tool_call_id: m.toolCallId ?? '',
+                  name: m.name ?? '',
+                  content: m.content ?? '',
+                };
+              }
+              return {
+                role: 'user',
+                content: m.content ?? '',
+              };
+            })
+          : (request.toolResults ?? []).map((tr) => ({
+              role: 'tool',
+              tool_call_id: tr.toolCallId,
+              name: tr.name,
+              content: tr.content,
+            }))),
+      ],
+      ...(request.tools && request.tools.length > 0
+        ? {
+            tools: request.tools.map((t) => ({
+              type: 'function',
+              function: {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+              },
+            })),
+          }
+        : {}),
+      ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+      ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
+    });
 
-      if (response.url) {
-        const actualOrigin = parsePinnedOrigin(response.url);
-        if (actualOrigin !== this.#pinnedOrigin) {
-          return {
-            kind: 'INVOKE_RESULT',
-            ok: false,
-            requestId,
-            errorCode: 'ROUTER_OVERRIDE_BLOCKED',
-            message: `Router redirected off pinned origin (${this.#pinnedOrigin} -> ${actualOrigin}). Aborted without leaking credentials.`,
-          };
+    try {
+      let response: Response | null = null;
+      for (let attempt = 1; attempt <= MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
+        const res = await this.#fetchImpl(this.#endpointUrl, {
+          method: 'POST',
+          credentials: 'omit',
+          redirect: 'error',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.#apiKey}`,
+          },
+          body: requestBody,
+          signal: controller.signal,
+        });
+
+        if (res.url) {
+          const actualOrigin = parsePinnedOrigin(res.url);
+          if (actualOrigin !== this.#pinnedOrigin) {
+            return {
+              kind: 'INVOKE_RESULT',
+              ok: false,
+              requestId,
+              errorCode: 'ROUTER_OVERRIDE_BLOCKED',
+              message: `Router redirected off pinned origin (${this.#pinnedOrigin} -> ${actualOrigin}). Aborted without leaking credentials.`,
+            };
+          }
         }
+
+        if (
+          !res.ok &&
+          TRANSIENT_HTTP_STATUSES.has(res.status) &&
+          attempt < MAX_TRANSIENT_ATTEMPTS
+        ) {
+          const delayMs = computeRetryDelayMs(
+            attempt,
+            this.#retryBaseDelayMs,
+            res.headers.get('retry-after'),
+          );
+          await res.body?.cancel?.().catch(() => undefined);
+          await sleepWithAbort(delayMs, controller.signal);
+          continue;
+        }
+
+        response = res;
+        break;
+      }
+
+      if (!response) {
+        return {
+          kind: 'INVOKE_RESULT',
+          ok: false,
+          requestId,
+          errorCode: 'NETWORK_ERROR',
+          message: 'Router request produced no response.',
+        };
       }
 
       if (!response.ok) {

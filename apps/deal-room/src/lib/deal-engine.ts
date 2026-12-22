@@ -299,6 +299,9 @@ export class DealRoomController {
       mandateTerms: params.mandateTerms,
       vault,
       ledger,
+      ...(params.modelConfig.mode !== 'instant_live'
+        ? { loopLimits: { maxElapsedMs: 120_000 } }
+        : {}),
     });
 
     let transport: InferenceTransport;
@@ -553,6 +556,8 @@ export class DealRoomController {
     readonly requestCommitApproval: (args: Readonly<Record<string, unknown>>) => Promise<boolean>;
   }): Promise<DealSessionSnapshot> {
     const maxSteps = params.maxSteps ?? 12;
+    const loopGuard = this.#arbiter.getLoopGuard();
+    loopGuard.resetElapsedClock();
     const emit = () => params.onSnapshot?.(this.getSnapshot());
 
     const readDealStateJson = () => {
@@ -771,7 +776,9 @@ export class DealRoomController {
               ? parsedArgs.peer
               : 'beta';
           const peer = this.#peers.find((p) => p.id === requestedId) ?? this.#peers[0]!;
-          const allowed = await params.requestPartnerConsent(peer);
+          const allowed = await loopGuard.withPausedTimer(() =>
+            params.requestPartnerConsent(peer),
+          );
           if (!allowed) {
             toolContent = `The user declined contacting partner ${peer.origin}. Nothing was sent.`;
           } else {
@@ -779,7 +786,9 @@ export class DealRoomController {
             toolContent = readDealStateJson();
           }
         } else if (tc.name === 'website_commit_binding_order') {
-          const approved = await params.requestCommitApproval(parsedArgs);
+          const approved = await loopGuard.withPausedTimer(() =>
+            params.requestCommitApproval(parsedArgs),
+          );
           if (!approved) {
             toolContent = 'The user declined website_commit_binding_order. Nothing was sent.';
           } else if (this.#arbiter.selectWinningOffer()) {
