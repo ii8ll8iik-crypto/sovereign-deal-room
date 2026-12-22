@@ -504,6 +504,7 @@ export class DealRoomController {
             role: 'assistant',
             content: response.content,
             toolCalls: response.toolCalls,
+            ...(response.extraContent ? { extraContent: response.extraContent } : {}),
           },
           ...toolResults.map((tr) => ({
             role: 'tool' as const,
@@ -685,6 +686,7 @@ export class DealRoomController {
         role: 'assistant',
         content: response.content,
         toolCalls: response.toolCalls,
+        ...(response.extraContent ? { extraContent: response.extraContent } : {}),
       });
 
       for (const tc of response.toolCalls) {
@@ -736,6 +738,7 @@ export class DealRoomController {
               role: 'assistant',
               content: auditResp.content,
               toolCalls: auditResp.toolCalls,
+              ...(auditResp.extraContent ? { extraContent: auditResp.extraContent } : {}),
             });
             for (const atc of auditResp.toolCalls) {
               if (atc.name === 'website_get_deal_room_state') {

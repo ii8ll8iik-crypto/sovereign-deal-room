@@ -24,6 +24,8 @@ export interface BrokerToolCall {
   readonly id: string;
   readonly name: string;
   readonly argumentsJson: string;
+  readonly extraContent?: Readonly<Record<string, unknown>>;
+  readonly thoughtSignature?: string;
 }
 
 export interface BrokerToolResultMessage {
@@ -36,6 +38,7 @@ export interface BrokerConversationMessage {
   readonly role: 'assistant' | 'user' | 'tool';
   readonly content: string | null;
   readonly toolCalls?: readonly BrokerToolCall[];
+  readonly extraContent?: Readonly<Record<string, unknown>>;
   readonly toolCallId?: string;
   readonly name?: string;
 }
@@ -48,6 +51,7 @@ export interface GroundedBrokerInvokeRequest extends BrokerInvokeRequest {
 
 export interface GroundedBrokerInvokeResponse extends BrokerInvokeResponse {
   readonly toolCalls?: readonly BrokerToolCall[];
+  readonly extraContent?: Readonly<Record<string, unknown>>;
 }
 
 export type BrokerCommandMessage =

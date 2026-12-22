@@ -464,4 +464,124 @@ describe('Stage 3C (Pillar 2): Capability-Broker Worker, Otari, Sandbox & websit
     expect(toolTurn.toolCalls?.length).toBe(1);
     expect(toolTurn.toolCalls?.[0]?.name).toBe('website_get_deal_room_state');
   });
+
+  it('preserves Gemini extra_content and thought_signature across multi-turn tool calls', async () => {
+    const ledger = await SignedAuditLedger.create({ mandateTerms: MANDATE });
+    const vault = new SlyDataVault({ secretCeiling: 400, currency: 'USD', ledger });
+    const ctx = await vault.mintSanitizedContext({
+      systemInstruction: 'Handle: {{SECRET_CEILING_REF}}',
+      buyerNonSecretPrompt: 'Check state and summarize.',
+    });
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    let turn = 0;
+    const broker = new CapabilityBrokerCore({
+      fetchImpl: async (_input, init) => {
+        turn += 1;
+        capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        if (turn === 1) {
+          return new Response(
+            JSON.stringify({
+              model: 'gemini-3.5-flash-lite',
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    extra_content: { google: { turn_meta: 'msg_sig_1' } },
+                    tool_calls: [
+                      {
+                        id: 'call_gemini_1',
+                        type: 'function',
+                        thought_signature: 'top_sig_xyz',
+                        extra_content: {
+                          google: { thought_signature: 'sig_abc_123' },
+                        },
+                        function: {
+                          name: 'website_get_deal_room_state',
+                          arguments: '{}',
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            model: 'gemini-3.5-flash-lite',
+            choices: [{ message: { content: 'Done evaluating.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const init = await broker.handleMessage({
+      kind: 'INIT',
+      mode: 'byok_worker',
+      routerBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      defaultModel: 'gemini-3.5-flash-lite',
+      apiKey: 'AIzaTestKey123',
+    });
+    if (init.kind !== 'READY') throw new Error('expected READY');
+    const transport = new AuditedBrokerTransport({
+      mode: 'byok_worker',
+      pinnedOrigin: init.pinnedOrigin,
+      dispatch: (msg) => broker.handleMessage(msg),
+      ledger,
+    });
+
+    const step1 = await transport.invoke({
+      requestId: 'gemini-turn-1',
+      model: 'gemini-3.5-flash-lite',
+      sanitizedContext: ctx,
+      tools: [
+        {
+          name: 'website_get_deal_room_state',
+          description: 'Read current deal room state.',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+    });
+
+    expect(step1.toolCalls?.[0]?.extraContent).toEqual({
+      google: { thought_signature: 'sig_abc_123' },
+    });
+    expect(step1.toolCalls?.[0]?.thoughtSignature).toBe('top_sig_xyz');
+    expect(step1.extraContent).toEqual({ google: { turn_meta: 'msg_sig_1' } });
+
+    const step2 = await transport.invoke({
+      requestId: 'gemini-turn-2',
+      model: 'gemini-3.5-flash-lite',
+      sanitizedContext: ctx,
+      conversation: [
+        {
+          role: 'assistant',
+          content: step1.content,
+          toolCalls: step1.toolCalls,
+          ...(step1.extraContent ? { extraContent: step1.extraContent } : {}),
+        },
+        {
+          role: 'tool',
+          toolCallId: 'call_gemini_1',
+          name: 'website_get_deal_room_state',
+          content: '{"ok":true}',
+        },
+      ],
+    });
+
+    expect(step2.content).toBe('Done evaluating.');
+    const turn2Messages = (capturedBodies[1]?.messages ?? []) as Array<Record<string, unknown>>;
+    const assistantMsg = turn2Messages.find((m) => m.role === 'assistant');
+    expect(assistantMsg?.extra_content).toEqual({ google: { turn_meta: 'msg_sig_1' } });
+    const sentCalls = (assistantMsg?.tool_calls ?? []) as Array<Record<string, unknown>>;
+    expect(sentCalls[0]?.extra_content).toEqual({
+      google: { thought_signature: 'sig_abc_123' },
+    });
+    expect(sentCalls[0]?.thought_signature).toBe('top_sig_xyz');
+  });
 });

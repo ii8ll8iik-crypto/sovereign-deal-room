@@ -103,6 +103,10 @@ function isRuntimeSanitizedContext(value: unknown): value is SanitizedContext {
   );
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function extractChatCompletionToolCalls(body: unknown): readonly BrokerToolCall[] {
   if (!body || typeof body !== 'object') return [];
   const choices = (body as { choices?: unknown }).choices;
@@ -113,8 +117,20 @@ function extractChatCompletionToolCalls(body: unknown): readonly BrokerToolCall[
   const parsed: BrokerToolCall[] = [];
   for (const item of rawCalls) {
     if (!item || typeof item !== 'object') continue;
-    const rec = item as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    const rec = item as {
+      id?: unknown;
+      extra_content?: unknown;
+      thought_signature?: unknown;
+      function?: { name?: unknown; arguments?: unknown; thought_signature?: unknown };
+    };
     if (typeof rec.function?.name === 'string') {
+      const thoughtSignature =
+        typeof rec.thought_signature === 'string' && rec.thought_signature.length > 0
+          ? rec.thought_signature
+          : typeof rec.function.thought_signature === 'string' &&
+              rec.function.thought_signature.length > 0
+            ? rec.function.thought_signature
+            : undefined;
       parsed.push({
         id: typeof rec.id === 'string' ? rec.id : `call_${parsed.length + 1}`,
         name: rec.function.name,
@@ -122,10 +138,20 @@ function extractChatCompletionToolCalls(body: unknown): readonly BrokerToolCall[
           typeof rec.function.arguments === 'string'
             ? rec.function.arguments
             : JSON.stringify(rec.function.arguments ?? {}),
+        ...(isPlainObject(rec.extra_content) ? { extraContent: rec.extra_content } : {}),
+        ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
       });
     }
   }
   return parsed;
+}
+
+function extractMessageExtraContent(body: unknown): Readonly<Record<string, unknown>> | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const choices = (body as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return undefined;
+  const first = choices[0] as { message?: { extra_content?: unknown } } | undefined;
+  return isPlainObject(first?.message?.extra_content) ? first.message.extra_content : undefined;
 }
 
 function extractTokenUsage(body: unknown): {
@@ -377,11 +403,16 @@ export class CapabilityBrokerCore {
                     return {
                       role: 'assistant',
                       content: m.content ?? '',
+                      ...(m.extraContent ? { extra_content: m.extraContent } : {}),
                       ...(m.toolCalls && m.toolCalls.length > 0
                         ? {
                             tool_calls: m.toolCalls.map((tc) => ({
                               id: tc.id,
                               type: 'function',
+                              ...(tc.extraContent ? { extra_content: tc.extraContent } : {}),
+                              ...(tc.thoughtSignature
+                                ? { thought_signature: tc.thoughtSignature }
+                                : {}),
                               function: {
                                 name: tc.name,
                                 arguments: tc.argumentsJson,
@@ -461,6 +492,7 @@ export class CapabilityBrokerCore {
           ? `${model} -> ${reportedModel}`
           : (reportedModel ?? model);
       const toolCalls = extractChatCompletionToolCalls(json);
+      const messageExtraContent = extractMessageExtraContent(json);
       const tokenUsage = extractTokenUsage(json);
       let rawText = '';
       try {
@@ -481,6 +513,7 @@ export class CapabilityBrokerCore {
         routerOrigin: this.#pinnedOrigin,
         ...(tokenUsage ? { tokenUsage } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        ...(messageExtraContent ? { extraContent: messageExtraContent } : {}),
       };
 
       return { kind: 'INVOKE_RESULT', ok: true, response: result };
