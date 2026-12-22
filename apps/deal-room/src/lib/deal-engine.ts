@@ -460,7 +460,7 @@ export class DealRoomController {
       sanitizedContext: ctx,
       tools: siteTools,
       temperature: 0.1,
-      maxTokens: 320,
+      maxTokens: 2048,
     });
     this.#recordTelemetry(response);
 
@@ -520,7 +520,7 @@ export class DealRoomController {
           toolResults,
           conversation,
           temperature: 0.1,
-          maxTokens: 320,
+          maxTokens: 2048,
         });
         this.#recordTelemetry(response);
       }
@@ -666,7 +666,7 @@ export class DealRoomController {
         tools: coordinatorTools,
         ...(conversation.length > 0 ? { conversation } : {}),
         temperature: 0.1,
-        maxTokens: 320,
+        maxTokens: 2048,
       });
       this.#recordTelemetry(response);
 
@@ -725,7 +725,7 @@ export class DealRoomController {
               tools: auditorTools,
               ...(auditConv.length > 0 ? { conversation: auditConv } : {}),
               temperature: 0.1,
-              maxTokens: 280,
+              maxTokens: 2048,
             });
             this.#recordTelemetry(auditResp);
             if (auditResp.content.trim().length > 0) {

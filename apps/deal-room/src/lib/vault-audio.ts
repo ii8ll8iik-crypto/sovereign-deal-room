@@ -1,6 +1,6 @@
 /**
  * Real-Recording Audio Engine (Web Audio API Buffer Playback — Zero Synthesis).
- * Authentic CC0 recordings mastered in apps/deal-room/public/audio/.
+ * Audio disabled by default (mode: off); zero audio assets shipped.
  *
  * Frame-accurate cue timings (fixed real seconds in OneWayChamber3D.tsx, total 2.28s):
  *   insert : 0.51s (key finishes seating in cylinder)
