@@ -22,11 +22,11 @@ Sovereign Deal Room lets a buyer negotiate across independent third-party suppli
 
 | Sealed-Bid Negotiation (`0 Bytes` Leaked) | Live Anti-TOCTOU & Red-Team Quarantine |
 | --- | --- |
-| ![Zero-Chatbox Sealed-Bid Arbiter](docs/showcase/01_vault_sealed_negotiation_3x2.jpg) | ![Live Anti-TOCTOU and Red-Team Quarantine](docs/showcase/02_adversarial_defenses_toctou_3x2.jpg) |
+| ![Zero-Chatbox Sealed-Bid Arbiter](docs/showcase/01_vault_sealed_negotiation_3x2.png) | ![Live Anti-TOCTOU and Red-Team Quarantine](docs/showcase/02_adversarial_defenses_toctou_3x2.png) |
 
 | ECDSA v2.0 Receipt, OAW Conformance & TLA+ | Community Peer Auditor, Otari & Mobile |
 | --- | --- |
-| ![Signed ECDSA Receipts and TLA+ Verification](docs/showcase/03_forensic_receipt_and_tla_3x2.jpg) | ![Community Peer Auditor, Mozilla Otari and Mobile](docs/showcase/04_community_inspector_otari_3x2.jpg) |
+| ![Signed ECDSA Receipts and TLA+ Verification](docs/showcase/03_forensic_receipt_and_tla_3x2.png) | ![Community Peer Auditor, Mozilla Otari and Mobile](docs/showcase/04_community_inspector_otari_3x2.png) |
 
 ---
 
